@@ -3,7 +3,7 @@
 An iPhone keyboard for people who write in English and Salvadoran Spanish, often in the same sentence. The keyboard is
 UIKit, the app around it is SwiftUI, and the logic is a Swift package with its own tests.
 
-This is the source code of version 43.
+This is the source code of version 43, with example IDs for you to replace with your own.
 
 ## What it does
 
@@ -70,7 +70,7 @@ cd SpikeKit
 swift test
 ```
 
-The sentences in the tests are made up or come from public recordings. None are anyone's own messages.
+The sample sentences in the tests are made up or come from public recordings.
 
 `build-release.sh` makes a fully optimized build for the A19 chip or newer. It needs Kirinki's files.
 
