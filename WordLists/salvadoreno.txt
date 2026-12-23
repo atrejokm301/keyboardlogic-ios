@@ -1,0 +1,211 @@
+# Salvadoran words for the keyboard.
+# One word or phrase per line. A "?" at the end: not sure it's used this way in El Salvador.
+# "## " starts a section. Clean words only.
+# Used for: typing (autocorrect leaves these alone and suggests them) and dictation (some go to
+# ElevenLabs, see dictado.txt).
+
+## Vos: present
+sos
+tenés
+querés
+podés
+sabés
+hacés
+decís
+venís
+salís
+ponés
+pensás
+sentís
+creés
+andás
+hablás
+mirás
+llegás
+pasás
+comés
+vivís
+entendés
+conocés
+necesitás
+empezás
+volvés
+dormís
+pedís
+seguís
+oís
+traés
+
+## Vos: telling someone to do something
+vení
+decime
+mirá
+andá
+fijate
+dejame
+ayudame
+contame
+esperame
+oí
+sentate
+callate
+tomá
+poné
+hacé
+salí
+traeme
+pasame
+llamame
+escribime
+avisame
+apurate
+acordate
+cuidate
+calmate
+quedate
+decile
+mandame
+buscá
+comé
+tené
+andate
+
+## Vos: "no te…" and "que…"
+preocupés
+digás
+hagás
+seás
+vayás
+tengás
+podás
+olvidés
+enojés
+creás
+
+## Everyday words
+cabal
+chivo
+chivísimo
+chero
+chera
+cheros
+cipote
+cipota
+cipotes
+bicho
+bicha
+bichos
+pisto
+maje
+puchica
+pucha
+chamba
+chambear
+chunche
+chunches
+bayunco
+babosada
+chucho
+chele
+colocho
+pacha
+tanate
+shuco
+guacal
+chumpa
+caites
+guanaco
+guanaca
+bolo
+ahorita
+quizás
+asaber
+chiche ?
+chiva ?
+cachimbazo ?
+achís ?
+puya ?
+ishto ?
+simón ?
+nel ?
+
+## Phrases
+vaya pues
+va pues
+a la gran
+qué chivo
+está cabal
+primero Dios
+si Dios quiere
+Dios te bendiga
+Dios le bendiga
+qué onda
+qué ondas ?
+
+## Food
+pupusa
+pupusas
+pupusería
+curtido
+casamiento
+atol
+atol de elote
+atol shuco
+chilate
+nuégados
+horchata
+minuta
+riguas
+semita
+marquesote
+quesadilla
+salpores ?
+chicharrón
+yuca frita
+pan con chumpe
+panes con pollo
+chumpe
+chompipe
+sorbete
+loroco
+chipilín
+pacaya
+izote
+güisquil
+ayote
+jocote
+marañón
+nance
+alguashte
+guineo
+
+## Places
+salvadoreño
+salvadoreña
+cuscatleco
+Ahuachapán
+Santa Ana
+Sonsonate
+Chalatenango
+La Libertad
+San Salvador
+Cuscatlán
+La Paz
+Cabañas
+San Vicente
+Usulután
+San Miguel
+Morazán
+La Unión
+Soyapango
+Mejicanos
+Apopa
+Ilopango
+Santa Tecla
+Zacatecoluca
+Cojutepeque
+Chalchuapa
+Metapán
+Suchitoto
+Ilobasco
+Quezaltepeque

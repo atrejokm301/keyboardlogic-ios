@@ -1,0 +1,147 @@
+# KeyboardLogic: an iPhone keyboard and its app. Make the Xcode project with: xcodegen generate
+# To build it as your own, change com.example.keyboardlogic here (the two bundle IDs, the two App Groups and the link's
+# name) and in SpikeKit/Sources/SpikeKit/Signals.swift. XcodeGen writes the Info.plist and entitlements files from this one.
+name: KeyboardMicTest
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: ""   # your own team ID, or pick your team in Xcode
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "43"
+    TARGETED_DEVICE_FAMILY: "1"
+packages:
+  SpikeKit:
+    path: SpikeKit
+  LocalSpeech:
+    path: LocalSpeech
+  # Beta 21: FUTO Swipe's network run by ExecuTorch (prebuilt libraries, checksums in SwipeNet/Package.swift).
+  SwipeNet:
+    path: SwipeNet
+targets:
+  MicTest:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      # Build 13: the starter lists, for "Add the starter words".
+      - path: WordLists
+        buildPhase: resources
+        includes:
+          - "*.txt"
+      # Beta 21: FUTO Swipe's licence, shown from the Keyboard tab (the keyboard ships it beside the network).
+      - path: Keyboard/futo-swipe-LICENSE.txt
+        buildPhase: resources
+      # Beta 42: the keyboard's own look, for the small keyboard the app shows (App/KeyboardStage.swift). Drawing only:
+      # nothing here types, listens or reads a text field.
+      - Keyboard/Palette.swift
+      - Keyboard/KeyboardLook.swift
+      - Keyboard/KeyViews.swift
+      - Keyboard/SuggestionBarView.swift
+      - Keyboard/DictationBarView.swift
+      - Keyboard/SwipeSupport.swift
+      - Keyboard/SwipeTrailLooks.swift
+      - Keyboard/SwipeTrailParts.swift
+      - Keyboard/KeyLights.swift
+      - Keyboard/DeleteSlideArt.swift
+      - Keyboard/DictationLooks.swift
+      - Keyboard/DictationForms.swift
+      - Keyboard/DictationParts.swift
+    dependencies:
+      - package: SpikeKit
+      - package: LocalSpeech
+      - target: MicTestKeyboard
+    entitlements:
+      path: App/MicTest.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.keyboardlogic
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: KeyboardLogic
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSMicrophoneUsageDescription: KeyboardLogic and its keyboard use the microphone to hear you. With ElevenLabs picked in the keyboard and a key saved in the app, the keyboard's audio goes to ElevenLabs to be written; with Parakeet, Kirinki or Apple's engine, nothing leaves your iPhone.
+        NSSpeechRecognitionUsageDescription: The KeyboardLogic keyboard turns what you say into text with Apple's speech models on this iPhone.
+        UIBackgroundModes:
+          - audio
+        # Beta 25: the hot keys' app list says which apps aren't installed (iOS answers only for listed schemes).
+        LSApplicationQueriesSchemes: [whatsapp, instagram, spotify, youtube, googlegmail, tg, twitter, fb, reddit]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.example.keyboardlogic
+            CFBundleURLSchemes:
+              - keyboardlogic
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.keyboardlogic
+        PRODUCT_NAME: MicTest
+      configs:
+        # Build 28: stripped here, on our own targets only: stripping the packages' objects would break LTO
+        # (see build-release.sh, which turns the rest on). dSYMs stay.
+        Release: &stripped
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: all
+          STRIP_SWIFT_SYMBOLS: YES
+          COPY_PHASE_STRIP: NO
+    scheme: {}
+  MicTestKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+      # Build 27: ElevenLabs' keyterm library (KeytermLibrary), built from these at the first dictation.
+      - path: WordLists
+        buildPhase: resources
+        includes:
+          - "salvadoreno.txt"
+          - "biblia.txt"
+          - "keyterm-skip.txt"
+          # Beta 31: what Kirinki listens for (casual English, Bible names in English).
+          - "ingles-casual.txt"
+          - "biblia-ingles.txt"
+      # Beta 31: Kirinki-110M, copied as it is (82 MB, not in git: Tools/get-kirinki.sh fetches and checks it).
+      - path: Kirinki
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: SpikeKit
+      - package: LocalSpeech
+      - package: SwipeNet
+    entitlements:
+      path: Keyboard/MicTestKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.keyboardlogic
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: KeyboardLogic
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: The KeyboardLogic keyboard hears you to type what you say. With ElevenLabs picked in its settings and a key saved in the app, the audio goes to ElevenLabs to be written; with Parakeet, Kirinki or Apple's engine, it stays on this iPhone.
+        NSSpeechRecognitionUsageDescription: The KeyboardLogic keyboard turns what you say into text with Apple's speech models on this iPhone.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.keyboardlogic.keyboard
+      configs:
+        Release: *stripped

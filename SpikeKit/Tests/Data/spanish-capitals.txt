@@ -1,0 +1,16 @@
+# Capitalised words from WordLists/biblia.txt that trace the same swipe as an everyday lowercase word, and the number
+# each has in Keyboard/swipe-words.bin. The lowercase word stays first (it is typed mid-sentence; a sentence's first
+# word gets its capital anyway) and the capital is offered beside it. SwipeWordFileTests checks the order.
+Salmos 90
+Proverbios 84
+Cantares 88
+Lamentaciones 72
+Hebreos 98
+Apocalipsis 83
+Calvario 89
+Silo 82
+Altísimo 86
+Todopoderoso 81
+Omnipotente 83
+Consolador 62
+Lidia 57

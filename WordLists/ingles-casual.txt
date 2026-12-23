@@ -1,0 +1,22 @@
+# Casual English words Kirinki should write as they're said (beta 31).
+# One word per line. Kirinki writes "want to" for "wanna" on its own; these get a small push when they're what it heard.
+# Only dictation with Kirinki uses this list (not typing, not ElevenLabs, not Parakeet, which keeps them by itself).
+gonna
+wanna
+gotta
+kinda
+sorta
+dunno
+lemme
+gimme
+gotcha
+tryna
+nah
+ain't
+y'all
+outta
+lotta
+shoulda
+coulda
+woulda
+bruh

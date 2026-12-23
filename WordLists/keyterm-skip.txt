@@ -1,0 +1,52 @@
+# Entries left out of ElevenLabs' keyterm library (build 27). The rule: no short, ambiguous
+# words that could pull English toward Spanish. The library is salvadoreno.txt + biblia.txt, minus:
+#   - every entry listed below (one per line, written as in those lists; capitals don't matter, accents do),
+#   - every single word of 3 letters or fewer, without being listed (sos, oí, oís, oíd, id, mas, Job, Rut,
+#     Noé, Elí, Hai…),
+#   - the entries marked "?" in the lists.
+# Phrases stay unless listed here (for example "va pues": it's a phrase, not the word "va").
+# After an edit here, the next build picks it up.
+
+## Short words with other uses
+va
+vos
+nel
+paja
+
+## Spanish spellings of words that may be said in English
+# Without the accent (or with one letter changed) these are English words or the English Bible's names. As
+# keyterms they could make English come out spelled the Spanish way ("Jesus" → "Jesús", "comes" → "comés",
+# "Bethel" → "Betel"). ElevenLabs already writes them right in Spanish.
+comés
+comé
+Coré
+Génesis
+Amós
+Jonás
+Caín
+José
+Benjamín
+Leví
+Aarón
+Saúl
+Elías
+Jesús
+María
+Simón
+Félix
+Edén
+Jordán
+Canaán
+Caná
+Simeón
+Ananías
+Naamán
+Labán
+Nahúm
+ascensión
+amén
+Sara
+Ester
+Betel
+Sion
+Silo

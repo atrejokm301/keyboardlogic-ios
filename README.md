@@ -1,0 +1,84 @@
+# KeyboardLogic
+
+An iPhone keyboard for people who write in English and Salvadoran Spanish, often in the same sentence. The keyboard is
+UIKit, the app around it is SwiftUI, and the logic is a Swift package with its own tests.
+
+This is the source code of version 43.
+
+## What it does
+
+- **Typing** in both languages at once: autocorrect that leaves voseo and slang alone, next-word suggestions, five key
+  sizes, split keys for the iPhone Duo's inner screen, a tap test that moves each tap toward where you aim, an emoji
+  panel, and hot keys that type a text or open an app.
+- **Swipe typing**, read by a small neural network on the phone, with a classic reader (after SHARK2) behind it.
+  Swipe typing is powered by "FUTO Swipe" technology.
+- **Dictation inside the keyboard**, with your choice of engine:
+  - in the cloud, with your own key: ElevenLabs, Gemini, or Gemini's Transcribe Live;
+  - on the iPhone, with or without internet: Parakeet (Spanish and English) and Kirinki (English);
+  - ElevenLabs+, which uses Parakeet when there's no internet.
+- **Word lists** for Salvadoran Spanish and for Bible names in Reina-Valera 1960 spelling, plus a personal dictionary.
+- **Looks**: key backgrounds and lights, swipe trails, dictation animations.
+
+What you type stays on the iPhone, and the logs hold counts only, never text. The cloud engines get your voice and your
+★ words while you dictate, and only if you pick one of them.
+
+## What's where
+
+| Folder | What it holds |
+|---|---|
+| `Keyboard/` | The keyboard extension: the typing screen, dictation, swipe trails, lights, and the files it reads |
+| `App/` | The app: settings, looks, words, downloads, and where you save your keys |
+| `SpikeKit/` | The logic as a Swift package without dependencies, and its tests |
+| `LocalSpeech/` | Parakeet and Kirinki, through FluidAudio |
+| `SwipeNet/` | The swipe network, run by ExecuTorch |
+| `WordLists/`, `Prompts/` | The word lists, and the texts sent to the cloud engines |
+| `Tools/` | The scripts that fetch Kirinki and make the emoji catalogue |
+
+The Xcode project, its targets and some comments still use the first working name, Mic Test (`KeyboardMicTest`,
+`MicTest`, `MicTestKeyboard`): it all started as a test of whether a keyboard could use the microphone.
+
+## Building it
+
+You need Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) and an iPhone with iOS 26 or later. The simulator
+runs everything except the microphone.
+
+1. In `project.yml`, change `com.example.keyboardlogic` to an ID of your own and set your team, then make the same change
+   in `SpikeKit/Sources/SpikeKit/Signals.swift`. The App Group must be the same in both files.
+2. Kirinki's files (82 MB) aren't in this repository. To build without Kirinki, make an empty folder:
+
+   ```bash
+   mkdir Kirinki
+   ```
+
+   To build with it, run `Tools/get-kirinki.sh`, which fetches the files and checks each one. Its last file,
+   `kirinki-joint.bin`, is made from Kirinki's trainable version by `Tools/kirinki-joint.py`; the script's first lines say
+   how.
+3. Make the project and open it:
+
+   ```bash
+   xcodegen generate
+   open KeyboardMicTest.xcodeproj
+   ```
+
+4. Run the `MicTest` scheme on your iPhone. Then add the keyboard in Settings › General › Keyboard › Keyboards › Add New
+   Keyboard, and turn on Allow Full Access: the keyboard needs it to hear you and to read what you set in the app.
+
+The logic's tests run on the Mac:
+
+```bash
+cd SpikeKit
+swift test
+```
+
+The sentences in the tests are made up or come from public recordings. None are anyone's own messages.
+
+`build-release.sh` makes a fully optimized build for the A19 chip or newer. It needs Kirinki's files.
+
+There are no keys in this repository. For ElevenLabs or Gemini, paste your own in the app, under Account: it's kept in the
+iPhone's Keychain.
+
+## Credits
+
+This keyboard uses other people's work: FUTO's swipe network, Android's word lists, Tatoeba's sentences, Kirinki and
+Parakeet, Unicode's emoji data, FluidAudio, ExecuTorch, and the page logic of ios-keyboard-dictation.
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what comes from where and under which licence.

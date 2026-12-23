@@ -1,0 +1,18 @@
+# Build output (rebuild with build-release.sh or Xcode)
+build/
+build-*/
+!build-release.sh
+*.log
+.build/
+.swiftpm/
+DerivedData/
+*.dSYM/
+xcuserdata/
+
+# XcodeGen makes this from project.yml (xcodegen generate)
+*.xcodeproj/
+
+# Kirinki-110M, the English model that ships inside the keyboard (82 MB): Tools/get-kirinki.sh fetches and checks it
+Kirinki/
+
+.DS_Store
