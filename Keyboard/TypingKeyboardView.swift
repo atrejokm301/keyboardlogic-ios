@@ -1203,6 +1203,7 @@ final class TypingKeyboardView: UIView {
                             landedAt: TimeInterval = ProcessInfo.processInfo.systemUptime, touchedAt: TimeInterval = -1) {
         isClosed = false
         lightsTouched()   // beta 17: the light moves while typing
+        slideBand.hurry()   // beta 44: the last slide's finish gets out of the way of the next key
         if let layout {
             stats.addZone(layout.metrics.zone(of: raw))
             // Build 26: a landing below the bar on no key cap (a gap, the blank beside a row, an edge
@@ -1235,7 +1236,10 @@ final class TypingKeyboardView: UIView {
         // A finger landing next to a held delete ends its slide where it is (the words stay gone) and keeps it
         // from starting one.
         for (other, held) in tracked where held.key.kind == .delete && !held.slideBlocked {
-            if held.sliding { endSlide(held) }
+            if held.sliding {
+                endSlide(held)
+                slideBand.hurry()
+            }
             tracked[other]?.sliding = false
             tracked[other]?.slideBlocked = true
             tracked[other]?.wordsTaken = []
@@ -1835,6 +1839,7 @@ final class TypingKeyboardView: UIView {
         disarmHotKeys()
         unplaced = [:]
         heldInOrder().forEach { drop($0) }
+        slideBand.clear()   // beta 44: no finish left playing, with its words, on keys that change or a keyboard that closes
         longPress?.timer.invalidate()
         longPress = nil
         stopDeleteRepeat()
@@ -2719,11 +2724,7 @@ final class TypingKeyboardView: UIView {
     private func startSlideLook(_ held: TrackedTouch) {
         guard let keyView = keyViews[held.key.id] else { return }
         keyView.isDestructive = true
-        slideBand.layer.removeAllAnimations()
-        slideBand.overlay.layer.removeAllAnimations()
-        slideBand.clear()   // nothing from the last slide (a slide begun while the last one fades)
-        slideBand.alpha = 1
-        slideBand.overlay.alpha = 1
+        slideBand.clear()   // nothing from the last slide (a slide begun while the last one finishes)
         if slideBand.sitsBehindKeys, let lowest = keyViews.values.compactMap({ subviews.firstIndex(of: $0) }).min() {
             insertSubview(slideBand, at: lowest)   // behind every key: it shows around the keys it passes
         } else {
@@ -2753,16 +2754,7 @@ final class TypingKeyboardView: UIView {
 
     private func endSlide(_ held: TrackedTouch) {
         keyViews[held.key.id]?.isDestructive = false
-        UIView.animate(withDuration: 0.15, animations: {
-            self.slideBand.alpha = 0
-            self.slideBand.overlay.alpha = 0
-        }) { _ in
-            if self.slideBand.alpha == 0 {
-                self.slideBand.removeFromSuperview()
-                self.slideBand.overlay.removeFromSuperview()
-                self.slideBand.clear()   // the words it showed go now, not at the next slide
-            }
-        }
+        slideBand.finish()   // beta 44: the look destroys the words its own way, then takes all it drew away
         composing.endWord()
         composing.swipeOver()
         lastSpaceAt = nil

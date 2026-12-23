@@ -3,7 +3,69 @@
 An iPhone keyboard for people who write in English and Salvadoran Spanish, often in the same sentence. The keyboard is
 UIKit, the app around it is SwiftUI, and the logic is a Swift package with its own tests.
 
-This is the source code of version 43, with example IDs for you to replace with your own.
+<p align="center">
+  <a href="media/swipe-trails.mp4"><img src="media/swipe-trails.webp" width="640" alt="Words swiped on the keyboard. The trail behind the finger is lightning, then a galaxy, Matrix rain, fireworks, an aura and neon."></a>
+</p>
+
+This is the source code of version 44, with example IDs for you to replace with your own.
+
+## See it move
+
+Above: six of the sixteen swipe trails. Each clip on this page links to the full-quality video. They were recorded in the
+iOS simulator, with sample words and a pretend voice.
+
+### Dictation
+
+While the keyboard listens, the keys dim and one of ten animations plays: here Nebula, Charge, Beam, Shield, Vortex and
+City.
+
+<p align="center">
+  <a href="media/dictation.mp4"><img src="media/dictation.webp" width="640" alt="The keyboard while it listens. The bar above the dimmed keys shows a nebula, then a red charge, green light beams, a shield of hexagons, a blue vortex and city lights."></a>
+</p>
+
+### Taking words back
+
+Slide left from the delete key: each step takes back one more word, and sliding right puts words back. Let go and they're
+gone, in one of fourteen looks: here Progress, Stack, CRT and Terminal.
+
+<p align="center">
+  <a href="media/delete.mp4"><img src="media/delete.webp" width="640" alt="A finger slides left from the delete key and words leave the text. In each look the deleted words are destroyed differently when the finger lifts."></a>
+</p>
+
+### Split keys
+
+On the iPhone Duo's inner screen the keys can split into two halves, small or big. The third button in the bar splits and
+joins them.
+
+<p align="center">
+  <img src="media/split-keys.webp" width="800" alt="The keyboard split into a left and a right half, with rainbow light around each key.">
+</p>
+
+### The app
+
+The small keyboard at the top of the Keyboard page plays each look as you pick it.
+
+<p align="center">
+  <a href="media/app.mp4"><img src="media/app.webp" width="380" alt="The app's Keyboard page. The small keyboard plays a swipe trail, a dictation animation and the key lights as each one is picked."></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/app-dark.webp">
+    <img src="media/app-light.webp" width="800" alt="Three pages of the app: Dictation with its engines and languages, Words with a personal dictionary, and Keyboard with the looks.">
+  </picture>
+</p>
+
+### Settings behind the keys
+
+The settings you change most open right where the keys are, without leaving the app you're typing in.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/panel-dark.webp">
+    <img src="media/panel-light.webp" width="800" alt="Three pages of the settings panel inside the keyboard: Dictation, Feel and Words.">
+  </picture>
+</p>
 
 ## What it does
 
@@ -17,7 +79,7 @@ This is the source code of version 43, with example IDs for you to replace with 
   - on the iPhone, with or without internet: Parakeet (Spanish and English) and Kirinki (English);
   - ElevenLabs+, which uses Parakeet when there's no internet.
 - **Word lists** for Salvadoran Spanish and for Bible names in Reina-Valera 1960 spelling, plus a personal dictionary.
-- **Looks**: key backgrounds and lights, swipe trails, dictation animations.
+- **Looks**: key backgrounds and lights, swipe trails, dictation animations, and what happens to the words you delete.
 
 What you type stays on the iPhone, and the logs hold counts only, never text. The cloud engines get your voice and your
 ★ words while you dictate, and only if you pick one of them.
@@ -33,6 +95,7 @@ What you type stays on the iPhone, and the logs hold counts only, never text. Th
 | `SwipeNet/` | The swipe network, run by ExecuTorch |
 | `WordLists/`, `Prompts/` | The word lists, and the texts sent to the cloud engines |
 | `Tools/` | The scripts that fetch Kirinki and make the emoji catalogue |
+| `media/` | The pictures and clips on this page |
 
 The Xcode project, its targets and some comments still use the first working name, Mic Test (`KeyboardMicTest`,
 `MicTest`, `MicTestKeyboard`): it all started as a test of whether a keyboard could use the microphone.

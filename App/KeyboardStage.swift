@@ -287,7 +287,8 @@ final class KeyboardStageView: UIView {
         trail.clear()
         keys.values.forEach { $0.isPressed = false }
         endDictation(at: once)
-        endSlide()
+        keys.values.forEach { $0.isDestructive = false }
+        slideBand.clear()
         lightsView?.settle()
         text = ""
     }
@@ -520,8 +521,7 @@ final class KeyboardStageView: UIView {
                 self?.slide(to: from + (to - from) * CGFloat(t * t * (3 - 2 * t)), from: from, key: key)
             }),
             Beat(seconds: 0.9),
-            Beat(seconds: 0.4, start: { [weak self] in self?.endSlide() }),
-            Beat(seconds: 1.1),
+            Beat(seconds: 1.5, start: { [weak self] in self?.endSlide() }),
         ]
     }
 
@@ -529,8 +529,6 @@ final class KeyboardStageView: UIView {
         guard let view = keys[key.id] else { return }
         view.isDestructive = true
         slideBand.clear()
-        slideBand.alpha = 1
-        slideBand.overlay.alpha = 1
         if slideBand.sitsBehindKeys {
             board.insertSubview(slideBand, aboveSubview: wash)
         } else {
@@ -556,9 +554,7 @@ final class KeyboardStageView: UIView {
 
     private func endSlide() {
         keys.values.forEach { $0.isDestructive = false }
-        slideBand.removeFromSuperview()
-        slideBand.overlay.removeFromSuperview()
-        slideBand.clear()
+        slideBand.finish()
     }
 
     // MARK: Reduce Motion: one moment of the act, held

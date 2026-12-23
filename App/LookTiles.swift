@@ -104,8 +104,6 @@ final class LookTileView: UIView {
         lights?.removeFromSuperview()
         lights = nil
         slideBand?.clear()
-        slideBand?.removeFromSuperview()
-        slideBand?.overlay.removeFromSuperview()
         slideBand = nil
         caps.forEach { $0.removeFromSuperview() }
         caps = []
@@ -151,7 +149,7 @@ final class LookTileView: UIView {
             seconds = style == .ripple ? 0.35 : 1.2   // Ripple's ring dies away within a second
         case .slide(let look):
             showSlide(look, size: size)
-            seconds = 0.9
+            seconds = 1.2
         }
         fed = 0
         began = CACurrentMediaTime()
@@ -190,11 +188,14 @@ final class LookTileView: UIView {
                 fed = beat
                 dictation?.heard(0.35 + 0.6 * abs(sin(Double(beat) * 1.3)))
             }
-        case .slide: slide(to: CGFloat(t * t * (3 - 2 * t)))
+        case .slide:
+            let across = min(1, t / 0.75)   // there at 0.9 s; the rest is for the last word to come in
+            slide(to: CGFloat(across * across * (3 - 2 * across)))
         case .lights, nil: break
         }
         guard t >= 1 else { return }
         halt()
+        slideBand?.settle()   // the words where they come to rest, not halfway in
         hold()
     }
 
