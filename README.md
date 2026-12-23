@@ -4,15 +4,15 @@ An iPhone keyboard for people who write in English and Salvadoran Spanish, often
 UIKit, the app around it is SwiftUI, and the logic is a Swift package with its own tests.
 
 <p align="center">
-  <a href="media/swipe-trails.mp4"><img src="media/swipe-trails.webp" width="640" alt="Words swiped on the keyboard. The trail behind the finger is lightning, then a galaxy, Matrix rain, fireworks, an aura and neon."></a>
+  <img src="media/swipe-trails.webp" width="640" alt="Words swiped on the keyboard. The trail behind the finger is lightning, then a galaxy, Matrix rain, fireworks, an aura and neon.">
 </p>
 
 This is the source code of version 44, with example IDs for you to replace with your own.
 
 ## See it move
 
-Above: six of the sixteen swipe trails. Each clip on this page links to the full-quality video. They were recorded in the
-iOS simulator, with sample words and a pretend voice.
+Above: six of the sixteen swipe trails. The clips on this page were recorded in the iOS simulator, with sample words and a
+pretend voice. The same clips as full-quality videos are in [`media/`](media), to download.
 
 ### Dictation
 
@@ -20,7 +20,7 @@ While the keyboard listens, the keys dim and one of ten animations plays: here N
 City.
 
 <p align="center">
-  <a href="media/dictation.mp4"><img src="media/dictation.webp" width="640" alt="The keyboard while it listens. The bar above the dimmed keys shows a nebula, then a red charge, green light beams, a shield of hexagons, a blue vortex and city lights."></a>
+  <img src="media/dictation.webp" width="640" alt="The keyboard while it listens. The bar above the dimmed keys shows a nebula, then a red charge, green light beams, a shield of hexagons, a blue vortex and city lights.">
 </p>
 
 ### Taking words back
@@ -29,7 +29,7 @@ Slide left from the delete key: each step takes back one more word, and sliding 
 gone, in one of fourteen looks: here Progress, Stack, CRT and Terminal.
 
 <p align="center">
-  <a href="media/delete.mp4"><img src="media/delete.webp" width="640" alt="A finger slides left from the delete key and words leave the text. In each look the deleted words are destroyed differently when the finger lifts."></a>
+  <img src="media/delete.webp" width="640" alt="A finger slides left from the delete key and words leave the text. In each look the deleted words are destroyed differently when the finger lifts.">
 </p>
 
 ### Split keys
@@ -46,7 +46,7 @@ joins them.
 The small keyboard at the top of the Keyboard page plays each look as you pick it.
 
 <p align="center">
-  <a href="media/app.mp4"><img src="media/app.webp" width="380" alt="The app's Keyboard page. The small keyboard plays a swipe trail, a dictation animation and the key lights as each one is picked."></a>
+  <img src="media/app.webp" width="380" alt="The app's Keyboard page. The small keyboard plays a swipe trail, a dictation animation and the key lights as each one is picked.">
 </p>
 
 <p align="center">
