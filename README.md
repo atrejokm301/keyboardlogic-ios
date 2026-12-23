@@ -82,3 +82,8 @@ iPhone's Keychain.
 This keyboard uses other people's work: FUTO's swipe network, Android's word lists, Tatoeba's sentences, Kirinki and
 Parakeet, Unicode's emoji data, FluidAudio, ExecuTorch, and the page logic of ios-keyboard-dictation.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what comes from where and under which licence.
+
+## Licence
+
+KeyboardLogic is under the [MIT License](LICENSE), except for the parts made by others: those keep their own licences, listed
+in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
