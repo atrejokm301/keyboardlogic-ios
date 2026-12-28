@@ -430,7 +430,7 @@ final class SwipeTests: XCTestCase {
     func testTheCountsLine_saysHowMany_andNothingElse() {
         var counts = SwipeCounts()
         XCTAssertNil(counts.line, "nothing to say when nothing was swiped")
-        counts.started = 5
+        for wait in [0.02, 0.059, 0.06, 0.149, 0.4] { counts.start(after: wait) }
         counts.typed = 3
         counts.short = 1
         counts.unread = 1
@@ -445,6 +445,9 @@ final class SwipeTests: XCTestCase {
             + "just deleted (0 of them a word the bar had offered), 0 deleted again; "
             + "2 read by the neural reader, 1 by the classic reader while the neural one wasn't ready, 1 when its network "
             + "failed; traced: 0 all, 0 enough, 0 less; 0 of those the words before changed turned down (deleted or swapped), 0 kept to "
-            + "the line (the words before wanted a word traced too little); slowest read 6.2 ms")
+            + "the line (the words before wanted a word traced too little); slowest read 6.2 ms; "
+            + "began under 60 ms after the finger landed: 2, under 100: 1, under 150: 1, later: 1"
+            + "; turned down of typed: Spanish 0 of 0, English 0 of 0, in both 0 of 0; 0 learned words no list has"
+            + "; with both thumbs: 0 words, 0 typed, 0 turned down, 0 strokes (0 of them taps)")
     }
 }

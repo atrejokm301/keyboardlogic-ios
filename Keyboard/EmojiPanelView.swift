@@ -1,11 +1,11 @@
 import UIKit
 import SpikeKit
 
-/// The keyboard's own emoji panel, opened with the emoji key next to 123. A keyboard from the App Store
-/// can't open Apple's emoji keyboard, so this one follows its shape: the emoji scroll sideways by
-/// category, the bar at the bottom jumps to a category, ABC goes back to the letters and delete deletes
-/// (held, it repeats). "Frequently Used" comes first: the emoji picked last, kept on the phone. Built
-/// when the emoji key opens it and thrown away when it closes; only the emoji on screen are drawn.
+/// The keyboard's own emoji panel, opened by holding return (beta 55; a key next to 123 before). A keyboard from the App Store
+/// can't open Apple's emoji keyboard, so this one follows its shape: the emoji scroll sideways by category, the bar at the
+/// bottom jumps to a category, ABC goes back to the letters and delete deletes (held, it repeats). "Frequently Used" comes
+/// first: the emoji the user picked last, kept on the phone. Built when it's opened and thrown away when it closes; only the
+/// emoji on screen are drawn.
 final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     var onEmoji: ((String) -> Void)?
     var onDeleteDown: (() -> Void)?

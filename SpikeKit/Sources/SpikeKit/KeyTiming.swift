@@ -21,8 +21,8 @@ public enum KeyTiming: String, CaseIterable, Codable, Sendable {
     /// - shift and delete always do;
     /// - return never does: it acts when its finger lifts, or when the next key lands (any key still
     ///   held is finished then, so fast typing keeps its order); the globe is iOS's own button;
-    /// - the emoji key never does: it opens the emoji panel when its own finger lifts, and the next key
-    ///   landing (any but shift) cancels it instead (build 11);
+    /// - the hide key never does (beta 55): it puts the keyboard away when its own finger lifts, and the next
+    ///   key landing (any but shift) cancels it instead, as the emoji key did in its place (build 11);
     /// - the emoji panel's ABC follows the 123/ABC keys' rule;
     /// - letters, digits, symbols, space and 123/ABC/#+= do with `touch`, except in password and code
     ///   fields: those hide their text, so a letter couldn't safely be swapped for the accent picked from
@@ -30,7 +30,7 @@ public enum KeyTiming: String, CaseIterable, Codable, Sendable {
     public func actsOnTouch(_ kind: KeyKind, inPrivateField: Bool) -> Bool {
         switch kind {
         case .shift, .delete: return true
-        case .returnKey, .globe, .emoji: return false
+        case .returnKey, .globe, .hide: return false
         case .character, .space, .page: return self == .touch && !inPrivateField
         }
     }

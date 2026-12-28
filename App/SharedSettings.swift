@@ -34,14 +34,21 @@ final class SharedSettings: ObservableObject {
     // MARK: Typing
 
     var autocorrect: Binding<Bool> { flag(Key.autocorrect) }
+    /// Beta 53: how much autocorrect changes by itself. The keyboard reads it at each word.
+    var correctionLevel: Binding<CorrectionLevel> { raw(Key.correctionLevel, default: .standard) }
     var swipe: Binding<Bool> { flag(Key.swipe) }
     var nextWords: Binding<Bool> { flag(Key.nextWords) }
     var learning: Binding<Bool> { flag(Key.learning) }
     var keyTiming: Binding<KeyTiming> { binding({ KeyTiming.load(from: $0) }, { $1.save(to: $0) }) }
+    /// Beta 51: how long a key is held for its symbols, and the space bar for the cursor (milliseconds). The keyboard reads it
+    /// at each key, so an open one follows the slider.
+    var holdTime: Binding<Int> { binding({ HoldTime.load(from: $0) }, { HoldTime.save($1, to: $0) }) }
     /// Beta 21: what reads a swipe.
     var swipeEngine: Binding<SwipeEngine> { raw(Key.swipeEngine, default: .standard) }
     /// Beta 35: how much of a word must be swiped through for the words before to pick it.
     var swipeEffort: Binding<SwipeEffort> { raw(Key.swipeEffort, default: .standard) }
+    /// Beta 56: a word may be swiped with both thumbs.
+    var twoThumbs: Binding<Bool> { flag(Key.twoThumbs) }
 
     // MARK: Layout and look
 
@@ -58,17 +65,19 @@ final class SharedSettings: ObservableObject {
     /// Beta 13: the swipe line's look.
     var trailLook: Binding<SwipeTrailLook> { raw(Key.trailLook, default: .standard) }
     var dictationLook: Binding<DictationLook> { raw(Key.dictationLook, default: .standard) }
-    /// Beta 14: the pastel over the keys and the background.
+    /// Beta 14: the keys' pastel.
     var keyTint: Binding<KeyboardTint> { raw(Key.keyTint, default: .standard) }
-    /// Beta 17: the light on Background Black.
+    /// Beta 17: the light on Backgrounds RGB and Black.
     var keyLights: Binding<KeyboardLights> { raw(Key.keyLights, default: .standard) }
+    /// Beta 49: the middle of the space bar.
+    var spaceEmblem: Binding<SpaceEmblem> { raw(Key.spaceEmblem, default: .standard) }
 
     /// Beta 42: all of it at once, for the small keyboard.
     var stageLook: StageLook {
         StageLook(keySize: keySize.wrappedValue, splitKeys: splitKeys.wrappedValue, backdrop: backdrop.wrappedValue,
                   tint: keyTint.wrappedValue, lights: keyLights.wrappedValue, trail: trailLook.wrappedValue,
                   trailShape: trailShape.wrappedValue, trailOpacity: trailOpacity.wrappedValue, slide: slideLook.wrappedValue,
-                  dictation: dictationLook.wrappedValue)
+                  dictation: dictationLook.wrappedValue, emblem: spaceEmblem.wrappedValue)
     }
 
     // MARK: Feel
@@ -118,6 +127,25 @@ final class SharedSettings: ObservableObject {
         case .crisp: style = .rigid
         }
         UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: CGFloat(settings.intensity(specialKey: false)))
+    }
+
+    // MARK: Sound
+
+    /// Beta 45: the sound the keys make and how loud, heard as they're picked.
+    var keySound: Binding<KeySound> { heard(raw(Key.keySound, default: .standard)) }
+    var keySoundLevel: Binding<KeySoundLevel> { heard(raw(Key.keySoundLevel, default: .standard)) }
+
+    /// iOS plays them here (way 1), whichever way the keyboard does: the app's own audio may be the Mic Test's.
+    private func heard<T>(_ choice: Binding<T>) -> Binding<T> {
+        Binding {
+            choice.wrappedValue
+        } set: { [defaults] newValue in
+            choice.wrappedValue = newValue
+            var setup = KeySoundSetup.load(from: defaults ?? .standard)
+            setup.way = .system
+            KeySoundPlayer.shared.use(setup)
+            KeySoundPlayer.shared.preview(swiping: (defaults ?? .standard).object(forKey: Key.swipe) as? Bool ?? true)
+        }
     }
 
     // MARK: Plumbing

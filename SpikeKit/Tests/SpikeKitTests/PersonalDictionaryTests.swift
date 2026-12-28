@@ -166,7 +166,7 @@ final class PersonalDictionaryTests: XCTestCase {
     private func corrector(with words: [String]) -> Autocorrector {
         var dictionary = PersonalDictionary()
         _ = dictionary.addMany(words)
-        return Autocorrector(source: RecordedSource(), keys: keys, lexicon: UserLexicon().adding(dictionary))
+        return RealWords.corrector(keys, lexicon: UserLexicon().adding(dictionary))
     }
 
     func testOwnWordsAreOfferedWhileTyping() {
@@ -178,14 +178,13 @@ final class PersonalDictionaryTests: XCTestCase {
         XCTAssertTrue(name.others.contains("Romanos"), "\(name)")
     }
 
-    func testOwnWordsComeBeforeApplesGuesses() {
-        let source = RecordedSource()
-        source.extraGuesses[.spanish] = ["chuc": ["chic", "Chuc"]]
+    func testOwnWordsComeBeforeTheDictionarys() {
         var dictionary = PersonalDictionary()
-        dictionary.add("chucho")
-        let corrector = Autocorrector(source: source, keys: keys, lexicon: UserLexicon().adding(dictionary))
-        let strip = corrector.strip(for: taps("chuc"), textBefore: "un ", autocorrect: true)
-        XCTAssertEqual(strip.slots.middle, "chucho", "\(strip)")
+        dictionary.add("chiquimula")
+        let corrector = RealWords.corrector(keys, lexicon: UserLexicon().adding(dictionary))
+        let strip = corrector.strip(for: taps("chiq"), textBefore: "un ", autocorrect: true)
+        XCTAssertEqual(strip.slots.middle, "chiquimula", "\(strip)")
+        XCTAssertNotNil(strip.slots.right, "and an everyday word keeps the other place")
     }
 
     /// With the starter lists loaded, three personal words took the whole bar ("si" showed Silo and
@@ -198,8 +197,8 @@ final class PersonalDictionaryTests: XCTestCase {
             let text = try String(contentsOf: folder.appendingPathComponent("\(name).txt"), encoding: .utf8)
             _ = dictionary.addMany(PersonalDictionary.parseList(text))
         }
-        let corrector = Autocorrector(source: RecordedSource(), keys: keys, lexicon: UserLexicon().adding(dictionary))
-        let plain = Autocorrector(source: RecordedSource(), keys: keys, lexicon: UserLexicon())
+        let corrector = RealWords.corrector(keys, lexicon: UserLexicon().adding(dictionary))
+        let plain = RealWords.corrector(keys)
         func bar(_ word: String) -> [String] {
             corrector.strip(for: taps(word), textBefore: "y ", autocorrect: true).others
         }
@@ -222,10 +221,7 @@ final class PersonalDictionaryTests: XCTestCase {
         XCTAssertEqual(bar("sab").first, "sabés")
         // After a whole word with no twin, the everyday longer word keeps the first place and the personal
         // one is second.
-        let source = RecordedSource()
-        source.extraCompletions[.spanish] = ["la": ["las", "lado"]]
-        let known = Autocorrector(source: source, keys: keys, lexicon: UserLexicon().adding(dictionary))
-        let after = known.strip(for: taps("la"), textBefore: "y ", autocorrect: true).others
+        let after = bar("la")
         XCTAssertEqual(after.first, "las", "\(after)")
         XCTAssertEqual(after.count, 2)
         XCTAssertTrue(after.count == 2 && isOwn(after[1]), "\(after)")
@@ -240,18 +236,33 @@ final class PersonalDictionaryTests: XCTestCase {
 
     func testANearMissOfAnOwnWordIsFixed() {
         let corrector = corrector(with: ["chucho"])
-        // One tap on a neighbouring key: i for u.
-        let strip = corrector.strip(for: taps("chicho"), textBefore: "un ", autocorrect: true)
+        // One tap on a neighbouring key: x for c.
+        let strip = corrector.strip(for: taps("chuxho"), textBefore: "un ", autocorrect: true)
         XCTAssertEqual(strip.correction, "chucho", "\(strip)")
+        XCTAssertNil(corrector.strip(for: taps("chicho"), textBefore: "un ", autocorrect: true).correction, "a word of its own")
     }
 
-    func testAnOwnWordThatOnlyAddsAccentsIsOfferedNotApplied() {
-        let corrector = corrector(with: ["tenés", "Jehová"])
-        let strip = corrector.strip(for: taps("jehova"), textBefore: "", autocorrect: true)
-        XCTAssertNotEqual(strip.correction, "Jehová", "accents are often left out on purpose")
-        XCTAssertTrue(strip.others.contains("Jehová") || strip.correction == nil, "\(strip)")
-        XCTAssertTrue(corrector.strip(for: taps("jehova"), textBefore: "", autocorrect: true)
-                        .slots.middle == "Jehová", "offered in the bar")
+    /// Beta 54 (until then such a word was only offered).
+    func testAnOwnWordThatOnlyAddsAccentsIsPutIn() {
+        let corrector = corrector(with: ["púchica", "Jehová"])
+        XCTAssertEqual(corrector.strip(for: taps("jehova"), textBefore: "", autocorrect: true).correction, "Jehová")
+        XCTAssertNil(corrector.strip(for: taps("puchica"), textBefore: "", autocorrect: true).correction, "a word without it too: offered")
+    }
+
+    /// (Independent review, 2026-12-26: with the user's vos forms and Bible names in it, the personal dictionary turned "mi mama
+    /// anda" into "andá".)
+    func testOwnWordsNeverTakeAnEverydayWordsPlace() {
+        let own = corrector(with: ["andá", "tomá", "mirá", "buscá", "preocupés", "creés", "Números", "Harán", "Tomás", "Caná", "Simón"])
+        for level in [CorrectionLevel.standard, .aggressive] {
+            var own = own
+            own.rules = level.rules
+            for (word, before) in [("anda", "mi mamá "), ("toma", "el "), ("mira", "que "), ("busca", ""), ("preocupes", "no te "), ("crees", "tu "),
+                                   ("tomas", "que "), ("simon", "")] {
+                XCTAssertNil(own.strip(for: taps(word), textBefore: before, autocorrect: true).correction, "\(level): \(before)\(word)")
+            }
+            XCTAssertEqual(own.strip(for: taps("numeros"), textBefore: "los ", autocorrect: true).correction, "números")
+            XCTAssertEqual(own.strip(for: taps("haran"), textBefore: "ellos ", autocorrect: true).correction, "harán")
+        }
     }
 
     // MARK: - After the review of 2026-12-07
@@ -285,7 +296,7 @@ final class PersonalDictionaryTests: XCTestCase {
         // The quick check by length and letters must never rule out what one or two slips give.
         let corrector = corrector(with: ["chucho", "cipote", "bayunco", "Laura", "púchica", "chivo", "vergón"])
         let slips: [(typed: String, meant: String)] = [
-            ("chicho", "chucho"),      // a neighbouring key
+            ("chuxho", "chucho"),      // a neighbouring key
             ("cipoet", "cipote"),      // two letters swapped
             ("cipte", "cipote"),       // a letter missing
             ("cipoote", "cipote"),     // a letter doubled
@@ -326,10 +337,11 @@ final class PersonalDictionaryTests: XCTestCase {
     func testTypingStaysFastWithAFullDictionary() {
         // 5,000 own words, the most the dictionary takes. Scoring each one against every keystroke took
         // 15 ms on average and up to 84 (review, Release build): ruled out by length and letters first,
-        // few are left to score.
+        // few are left to score. (With a small dictionary beside them: the walk over the whole one is timed in the Release build,
+        // by the typing bench.)
         var dictionary = PersonalDictionary()
         XCTAssertEqual(dictionary.addMany(madeUpWords(PersonalDictionary.maxEntries)).added, PersonalDictionary.maxEntries)
-        let corrector = Autocorrector(source: RecordedSource(), keys: keys, lexicon: UserLexicon().adding(dictionary))
+        let corrector = Autocorrector(dictionary: RealWords.small(spanish: ["quiero": 180, "trabajando": 150]), keys: keys, lexicon: UserLexicon().adding(dictionary))
         let typed = ["chicho", "bayunco", "qiero", "puchica", "vergon", "cipotw", "trabajandp", "llegamoz"].map(taps)
         var worst = 0.0, total = 0.0, strips = 0
         for _ in 0..<3 {
@@ -351,11 +363,7 @@ final class PersonalDictionaryTests: XCTestCase {
     }
 
     func testACapitalisedEntryThatIsAlsoAnEverydayWordFollowsWhatWasTyped() {
-        let source = RecordedSource()
-        source.extraWords[.spanish] = ["hechos", "reyes"]
-        var dictionary = PersonalDictionary()
-        _ = dictionary.addMany(["Hechos", "Reyes", "Jehová"])
-        let corrector = Autocorrector(source: source, keys: keys, lexicon: UserLexicon().adding(dictionary))
+        let corrector = corrector(with: ["Hechos", "Reyes", "Jehová"])
         // Typed in lowercase in mid-sentence: the everyday word, and no capital put in.
         XCTAssertEqual(corrector.strip(for: taps("hech"), textBefore: "los ", autocorrect: true).slots.middle, "hechos")
         XCTAssertEqual(corrector.strip(for: taps("hechoz"), textBefore: "los ", autocorrect: true).correction, "hechos")

@@ -103,6 +103,8 @@ public protocol DictationRecorder: AnyObject {
     func start(audio: @escaping ([Float]) -> Void, failed: @escaping (DictationFailure) -> Void)
     /// Mic off now. Nothing is called back after this. Safe to call more than once.
     func stop()
+    /// The same, and `closed` once the mic really is closed (beta 45: WebKit takes a moment, and the keys stay silent till then).
+    func stop(closed: @escaping () -> Void)
     /// What the mic said about itself once it opened, for the log: names and on/off only (build 11:
     /// which of iOS's voice processing it got, such as voice isolation).
     var startNote: String? { get }
@@ -110,6 +112,10 @@ public protocol DictationRecorder: AnyObject {
 
 extension DictationRecorder {
     public var startNote: String? { nil }
+    public func stop(closed: @escaping () -> Void) {
+        stop()
+        closed()
+    }
 }
 
 /// What the engine says once it's ready: names only, for the log.

@@ -30,6 +30,8 @@ import UIKit
 protocol DictationArtwork: AnyObject {
     /// As big as the typing view, over the keys and under the bar.
     var root: CALayer { get }
+    /// The mode it's drawn for (it doesn't change under it: `turnDictationArt`).
+    var dark: Bool { get }
     func layout(_ stage: DictationStage)
     /// A new level from the mic (listening only).
     func heard(_ level: Double)
@@ -306,6 +308,16 @@ class DictationForm: DictationArtwork {
         return { y in Paint.ramp(0, above * 0.9, top + y) }
     }
 
+    /// The same for the keyboard's sides (beta 48: a glow stood there in a box): how much is left at `x` (from `left`) of the lit line
+    /// round the glass, whole where the glass begins, and of the wide glow outside it.
+    func walls(from left: CGFloat) -> (Float) -> (line: Float, glow: Float) {
+        let near = Float(max(2, pill.minX)), left = Float(left), wide = Float(stage.bounds.width)
+        return { x in
+            let side = min(left + x, wide - left - x)
+            return (Paint.ramp(0, near, side), Paint.ramp(0, Paint.spillFade, side))
+        }
+    }
+
     /// The light the glass throws on the keys under it (`Paint.spill`).
     func spill(_ reach: CGFloat, _ colour: (Float) -> (Tone, Float)) -> CALayer {
         let pale: Float = dark ? 1 : 0.6
@@ -319,9 +331,11 @@ class DictationForm: DictationArtwork {
     /// The glass's edge lit all round.
     func rimPicture(_ tone: Tone) -> CGImage? {
         let frame = pill.insetBy(dx: -20, dy: -20), edge = Paint.capsule(pill, in: frame), roof = roof(from: frame.minY)
+        let walls = walls(from: frame.minX)
         return Paint.picture(frame.size, scale: 2) { x, y in
-            let d = edge(x, y), far = abs(d)
-            return tone((1.9 * exp(-far * far / 0.6) + 0.5 * exp(-far / 1.8) + 0.16 * exp(-far / 6)) * Paint.ramp(20, 12, d) * roof(y))
+            let d = edge(x, y), far = abs(d), side = walls(x)
+            let line = (1.9 * exp(-far * far / 0.6) + 0.5 * exp(-far / 1.8)) * side.line
+            return tone((line + 0.16 * exp(-far / 6) * (d > 0 ? side.glow : 1)) * Paint.ramp(20, 12, d) * roof(y))
         }
     }
 
@@ -387,11 +401,12 @@ final class ChargeForm: DictationForm {
         whole.frame = root.bounds
         let around: CGFloat = 30
         let rim = pill.insetBy(dx: -around, dy: -around)
-        let glass = Paint.capsule(pill, in: rim), roof = roof(from: rim.minY)
+        let glass = Paint.capsule(pill, in: rim), roof = roof(from: rim.minY), walls = walls(from: rim.minX)
         lamp = sprite(in: whole, Paint.picture(rim.size, scale: 2) { [dark] x, y in
-            let d = glass(x, y), far = abs(d)
+            let d = glass(x, y), far = abs(d), side = walls(x)
             let edge = Paint.ramp(0, 10, Float(around) - d)
-            return red((2.6 * exp(-far * far / 0.7) + 0.8 * exp(-far / 1.9) + (dark ? 0.34 : 0.22) * exp(-far / 8.5)) * edge * roof(y))
+            let line = (2.6 * exp(-far * far / 0.7) + 0.8 * exp(-far / 1.9)) * side.line
+            return red((line + (dark ? 0.34 : 0.22) * exp(-far / 8.5) * (d > 0 ? side.glow : 1)) * edge * roof(y))
         }, size: rim.size, centre: CGPoint(x: rim.midX, y: rim.midY))
         let mask = CALayer()
         TrailArt.quiet(mask)

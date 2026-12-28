@@ -829,6 +829,15 @@ final class DictationFallbackTests: XCTestCase {
                       ended?.report.notes.first ?? "")
     }
 
+    /// Beta 45: a microphone with nothing to wait for says it's closed at once.
+    func test_stopClosed_isAtOnce_unlessTheMicrophoneSaysOtherwise() {
+        var closed = 0
+        recorder.start(audio: { _ in }, failed: { _ in })
+        recorder.stop { closed += 1 }
+        XCTAssertFalse(recorder.isOn)
+        XCTAssertEqual(closed, 1)
+    }
+
     /// Without a fallback (every other engine pick), a failure ends the dictation as before.
     func test_withoutAFallback_failureEndsTheDictation() {
         var engines: [FakeEngine] = []

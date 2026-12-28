@@ -16,6 +16,7 @@ struct StageLook: Equatable {
     var trailOpacity: SwipeTrailOpacity = .medium
     var slide: DeleteSlideLook = .tint
     var dictation: DictationLook = .standard
+    var emblem: SpaceEmblem = .standard
 }
 
 /// What it plays, over and over while it's on screen.
@@ -55,7 +56,6 @@ final class KeyboardStageView: UIView {
 
     /// The keyboard at its real size, scaled down to fit.
     private let board = UIView()
-    private let wash = UIView()
     private var bar = SuggestionBarView()
     private var dictationBar: DictationBarView?
     private var keys: [String: KeyCapView] = [:]
@@ -83,8 +83,6 @@ final class KeyboardStageView: UIView {
         backgroundColor = Self.tray
         layer.cornerCurve = .continuous
         addSubview(board)
-        wash.isUserInteractionEnabled = false
-        board.addSubview(wash)
         board.addSubview(bar)
         board.addSubview(trail)
         bar.showsMic = true
@@ -152,7 +150,6 @@ final class KeyboardStageView: UIView {
         board.bounds = CGRect(x: 0, y: 0, width: m.width, height: height)
         board.center = CGPoint(x: bounds.midX, y: height * scale / 2)
         board.transform = CGAffineTransform(scaleX: scale, y: scale)
-        wash.frame = board.bounds.insetBy(dx: -Self.margin, dy: 0)
         bar.frame = CGRect(x: 0, y: 0, width: m.width, height: m.touchTop)
         bar.side = m.isSplit ? m.sideInset : KeyboardMetrics.standardSideInset
         bar.showsSplit = m.width >= KeyboardMetrics.splitMinimumWidth
@@ -160,7 +157,7 @@ final class KeyboardStageView: UIView {
         dictationBar?.frame = bar.frame
         trail.frame = board.bounds
         lightsView?.frame = board.bounds
-        if layoutShown?.metrics != m { makeKeys(KeyboardLayout(page: .letters, metrics: m, showsGlobe: true)) }
+        if layoutShown?.metrics != m { makeKeys(KeyboardLayout(page: .letters, metrics: m, showsGlobe: false)) }
         if laidOutFor != bounds.size {
             laidOutFor = bounds.size
             if isPlaying { start() }
@@ -182,15 +179,13 @@ final class KeyboardStageView: UIView {
         if isPlaying { start() }
     }
 
-    /// The same steps as the typing view's (`TypingKeyboardView.applyLook`).
+    /// The same steps as the typing view's (`TypingKeyboardView.applyLook`). Whatever the look, it lies on iOS's own tray.
     private func applyLook() {
         let lit = look.backdrop.hasLights
         KeyboardLook.tint = lit ? .none : look.tint
         KeyboardLook.lights = lit ? look.lights : nil
-        KeyboardLook.onAdaptiveRGB = look.backdrop == .rgb
-        overrideUserInterfaceStyle = look.backdrop == .black ? .dark : .unspecified
-        backgroundColor = look.backdrop == .black ? .black : Self.tray
-        wash.backgroundColor = lit ? .clear : KeyboardLook.noneTint ?? .clear
+        KeyboardLook.keysAreBlack = look.backdrop == .black
+        for view in [trail, slideBand, slideBand.overlay] { view.overrideUserInterfaceStyle = KeyboardLook.keysStyle }
         updateTraitsIfNeeded()
         bar.refreshKeyColours()
         keys.values.forEach { $0.refreshColours() }
@@ -204,6 +199,7 @@ final class KeyboardStageView: UIView {
         lightsView = nil
         if lit {
             let made = KeyLightsView(style: look.lights)
+            made.overrideUserInterfaceStyle = KeyboardLook.keysStyle
             made.frame = board.bounds
             board.insertSubview(made, belowSubview: trail)
             lightsView = made
@@ -231,15 +227,16 @@ final class KeyboardStageView: UIView {
             guard let view = keys[key.id] else { continue }
             switch key.kind {
             case .character(let character): view.setCharacter(character, capitals: false)
-            case .space: break
+            case .space: view.setEmblem(look.emblem)
             case .returnKey:
                 view.isAccent = KeyboardLook.tint != .none || KeyboardLook.lights != nil
                 view.setSymbol("return.left")
+                view.setHint(symbol: KeyboardLook.emojiSymbol)
             case .shift: view.setSymbol("shift")
             case .delete: view.setSymbol("delete.left")
             case .page: view.setTitle("123", font: KeyboardLook.pageFont)
             case .globe: view.setSymbol("globe")
-            case .emoji: view.setSymbol("face.smiling.inverse")
+            case .hide: view.setSymbol(KeyboardLook.hideSymbol)
             }
         }
     }
@@ -286,6 +283,7 @@ final class KeyboardStageView: UIView {
         beats = []
         trail.clear()
         keys.values.forEach { $0.isPressed = false }
+        keys.values.forEach { $0.isBlank = false }
         endDictation(at: once)
         keys.values.forEach { $0.isDestructive = false }
         slideBand.clear()
@@ -369,6 +367,15 @@ final class KeyboardStageView: UIView {
                 self?.lightsView?.ripple(around: key.frame)
             }))
             beats.append(Beat(seconds: 0.11, start: { key.isPressed = false }))
+        }
+        if look.emblem != .plain {
+            // Beta 49: the space bar held as the cursor pad: the keys go blank and the emblem lights up.
+            func blank(_ blank: Bool) -> () -> Void {
+                { [weak self] in UIView.animate(withDuration: 0.15) { self?.keys.values.forEach { $0.isBlank = blank } } }
+            }
+            beats.append(Beat(seconds: 0.6))
+            beats.append(Beat(seconds: 1.2, start: blank(true)))
+            beats.append(Beat(seconds: 0, start: blank(false)))
         }
         beats.append(Beat(seconds: 1.8))
         return beats
@@ -461,7 +468,7 @@ final class KeyboardStageView: UIView {
             artView = host
             host.alpha = 0
         }
-        let faded = art == nil ? KeyboardLook.dictatingKeyAlpha : KeyboardLook.dictatingKeyAlphaUnderLook
+        let faded = KeyboardLook.dictatingKeyAlpha(underLook: art != nil, on: traitCollection)
         let change = {
             self.bar.alpha = 0
             self.artView?.alpha = 1
@@ -530,7 +537,7 @@ final class KeyboardStageView: UIView {
         view.isDestructive = true
         slideBand.clear()
         if slideBand.sitsBehindKeys {
-            board.insertSubview(slideBand, aboveSubview: wash)
+            board.insertSubview(slideBand, at: 0)
         } else {
             board.insertSubview(slideBand, belowSubview: view)
         }
@@ -548,7 +555,8 @@ final class KeyboardStageView: UIView {
         let gone = Self.sentence.suffix(taken)
         slideBand.update(SlideGeometry(key: frame, fingerX: finger, origin: from, pitch: m.pitch, gapBelow: frame.maxY + m.rowGap / 2,
                                        gapAbove: frame.minY - m.rowGap / 2, passed: passed,
-                                       words: gone.reversed().map { " " + $0 }, keyboard: board.bounds, traits: traitCollection))
+                                       words: gone.reversed().map { " " + $0 }, keyboard: board.bounds,
+                                       traits: KeyboardLook.keysTraits(traitCollection), panel: traitCollection))
         text = Self.sentence.dropLast(taken).joined(separator: " ")
     }
 

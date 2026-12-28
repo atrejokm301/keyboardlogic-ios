@@ -12,7 +12,9 @@ struct KeyboardTab: View {
                 LookStudio(settings: settings)
             } trailing: {
                 feel
+                sound
                 typing
+                HoldTimeSection(milliseconds: settings.holdTime)
                 more
             }
             .scrollDismissesKeyboard(.interactively)
@@ -32,9 +34,32 @@ struct KeyboardTab: View {
         }
     }
 
+    /// Beta 45: Off or one of thirteen sounds, then how loud. (That card is a section of its own: under choices that float, a
+    /// card in the same one is cut square at the top.)
+    @ViewBuilder private var sound: some View {
+        Section {
+            ChipPicker(options: KeySound.allCases, selection: settings.keySound, title: \.title, spoken: \.spoken, tick: false)
+                .floating()
+        } header: {
+            Heading("Sound")
+        } footer: {
+            Text("Tap one to hear it. No sounds in silent mode or while you dictate.").note()
+        }
+        if settings.keySound.wrappedValue != .off {
+            Section {
+                ChipRow(label: "How loud", options: KeySoundLevel.allCases, selection: settings.keySoundLevel, title: \.title, tick: false)
+            }
+        }
+    }
+
     private var typing: some View {
         Section {
             Toggle("Fix typos as I type", isOn: settings.autocorrect)
+            // Beta 53.
+            if settings.autocorrect.wrappedValue {
+                ChipRow(label: "How much", options: CorrectionLevel.allCases, selection: settings.correctionLevel,
+                        title: \.title, note: settings.correctionLevel.wrappedValue.note)
+            }
             Toggle("Slide to type", isOn: settings.swipe)
             // Beta 21: the neural reader (FUTO Swipe) or the classic one (builds 14 to beta 20). The chips
             // never name FUTO Swipe: its licence allows the name only in the notice below.
@@ -45,6 +70,13 @@ struct KeyboardTab: View {
                 ChipRow(label: "Swipe through", options: SwipeEffort.allCases, selection: settings.swipeEffort,
                         title: \.title,
                         note: "The word that fits your sentence wins, but only one you swiped through at least this much of.")
+                // Beta 56. Only the neural reader can read two lines.
+                if settings.swipeEngine.wrappedValue == .futo {
+                    Toggle(isOn: settings.twoThumbs) {
+                        Text("Swipe with both thumbs")
+                        Text("Slide each thumb over its own letters. The word goes in when both are up.").note()
+                    }
+                }
             }
             ChipRow(label: "Keys type", options: KeyTiming.allCases, selection: settings.keyTiming, title: \.title)
         } header: {

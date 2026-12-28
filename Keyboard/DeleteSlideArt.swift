@@ -19,10 +19,18 @@ struct SlideGeometry {
     /// The words taken, in the order taken (shown, never logged).
     var words: [String]
     var keyboard: CGRect
+    /// The keys' light or dark, and that of iOS's panel round them (beta 48: on Black in Light Mode the panel is light, the keys dark).
     var traits: UITraitCollection
+    var panel: UITraitCollection
 
     /// The band's left end: half a key's height left of the finger (never right of the key).
     var left: CGFloat { max(0, min(fingerX - key.height / 2, key.minX)) }
+    /// The band, `pad` out from there to the key's right end, but never past the keyboard's edges: iOS cuts off whatever is (beta 48:
+    /// beside delete the outlines stood open).
+    func band(pad: CGFloat) -> CGRect {
+        let from = max(keyboard.minX, left - pad), to = min(keyboard.maxX, key.maxX + pad)
+        return CGRect(x: from, y: key.minY - pad, width: to - from, height: key.height + 2 * pad)
+    }
     /// The words as they read in the text, for a one-line label: a line break shows as ↵ (else only the words before it would
     /// show).
     var text: String { Self.oneLine(words.reversed().joined()) }
@@ -44,6 +52,8 @@ struct SlideGeometry {
     }
 
     func colour(_ colour: UIColor) -> CGColor { colour.resolvedColor(with: traits).cgColor }
+    /// For what's drawn in the gap under delete's row: it lies on the panel, not on keys.
+    func onPanel(_ colour: UIColor) -> CGColor { colour.resolvedColor(with: panel).cgColor }
 
     /// `string` on one line, its ends trimmed, each line break shown as ↵.
     static func oneLine(_ string: String) -> String {
@@ -288,7 +298,7 @@ struct SlideGeometry {
     /// The band's left end runs back into the key.
     final func snap(_ seconds: Double, delay: Double = 0) {
         guard let g = last else { return }
-        let wide = min(under.bounds.width, g.key.width + 2 * pad)
+        let wide = min(under.bounds.width, g.band(pad: pad).maxX - g.key.minX + pad)
         let home = CGRect(x: under.bounds.width - wide, y: 0, width: wide, height: under.bounds.height)
         for (layer, path) in shapes {
             guard let from = layer.path else { continue }
@@ -564,7 +574,7 @@ final class HudArt: SlideArt {
         rest.addLine(to: CGPoint(x: g.fingerX, y: y))
         taken.move(to: CGPoint(x: g.fingerX, y: y))
         taken.addLine(to: CGPoint(x: g.key.minX, y: y))
-        ruler.strokeColor = g.colour(.secondaryLabel)
+        ruler.strokeColor = g.onPanel(.secondaryLabel)
         rulerTaken.strokeColor = g.colour(SlideStyle.red)
         ruler.path = rest.cgPath
         rulerTaken.path = taken.cgPath
@@ -1361,7 +1371,7 @@ final class CircuitArt: SlideArt {
         off.addLine(to: CGPoint(x: g.fingerX, y: y))
         on.move(to: CGPoint(x: g.fingerX, y: y))
         on.addLine(to: CGPoint(x: g.key.midX, y: y))
-        dead.strokeColor = g.colour(.tertiaryLabel)
+        dead.strokeColor = g.onPanel(.tertiaryLabel)
         live.strokeColor = g.colour(SlideStyle.red)
         dead.path = off.cgPath
         live.path = on.cgPath
@@ -1369,8 +1379,8 @@ final class CircuitArt: SlideArt {
         for (index, x) in steps.enumerated() {
             (index < g.words.count ? filled : open).append(UIBezierPath(ovalIn: CGRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7)))
         }
-        vias.fillColor = g.colour(SlideStyle.face)
-        vias.strokeColor = g.colour(.tertiaryLabel)
+        vias.fillColor = g.onPanel(SlideStyle.face)
+        vias.strokeColor = g.onPanel(.tertiaryLabel)
         viasTaken.fillColor = g.colour(SlideStyle.red)
         viasTaken.strokeColor = g.colour(SlideStyle.red)
         vias.path = open.cgPath
@@ -1638,11 +1648,10 @@ final class DeleteSlideView: UIView {
 
     /// Lays the look out for the finger where `g` says.
     func update(_ g: SlideGeometry) {
-        let art = current, pad = art.pad
+        let art = current
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        frame = CGRect(x: g.left - pad, y: g.key.minY - pad, width: g.key.maxX - g.left + 2 * pad,
-                       height: g.key.height + 2 * pad)
+        frame = g.band(pad: art.pad)
         overlay.frame = g.keyboard
         art.update(g, band: self, overlay: overlay)
         CATransaction.commit()

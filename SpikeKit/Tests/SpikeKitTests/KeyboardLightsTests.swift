@@ -12,10 +12,14 @@ final class KeyboardLightsTests: XCTestCase {
     /// The saved names never change (the phone keeps them).
     func test_savedNames_areStable() {
         XCTAssertEqual(KeyboardLights.allCases.map(\.rawValue), ["edge", "lightBar", "prism", "halo", "breathe",
-                                                                 "underglow", "spectrum", "ripple", "starfield"])
+                                                                 "spectrum", "ripple", "starfield"])
         XCTAssertEqual(KeyboardLights.allCases.map(\.title), ["Edge Lit", "Light Bar", "Prism", "Halo", "Breathe",
-                                                              "Underglow", "Spectrum", "Ripple", "Starfield"])
+                                                              "Spectrum", "Ripple", "Starfield"])
         XCTAssertEqual(KeyboardLights.load("starfield"), .starfield)
+        // Beta 48: Underglow is deleted. A phone may still have it saved, and must open on Edge Lit, in the keyboard (`load`)
+        // and in the app (which reads the name itself).
+        XCTAssertEqual(KeyboardLights.load("underglow"), .edge)
+        XCTAssertNil(KeyboardLights(rawValue: "underglow"))
         XCTAssertEqual(KeyboardBackdrop.allCases.map(\.rawValue), ["none", "rgb", "black"])
         XCTAssertEqual(KeyboardBackdrop.allCases.map(\.title), ["None", "RGB", "Black"])
         XCTAssertEqual(KeyboardBackdrop.allCases.filter(\.hasLights), [.rgb, .black])
@@ -53,10 +57,9 @@ final class KeyboardLightsTests: XCTestCase {
         }
     }
 
-    /// Pitch black: the keys a shade above black; the return key's white word readable on its violet.
+    /// The keys a shade above black; the return key's white word readable on its violet.
     func test_keys_areNearBlack_andReturnReads() {
         XCTAssertLessThanOrEqual(KeyboardLights.keyGrey, 0.1)
-        XCTAssertGreaterThan(KeyboardLights.keyPressedGrey, KeyboardLights.keyGrey)
         func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         let fill = KeyboardLights.returnFill
         let luminance = 0.2126 * lin(fill.red) + 0.7152 * lin(fill.green) + 0.0722 * lin(fill.blue)
@@ -134,7 +137,7 @@ final class KeyboardLightsTests: XCTestCase {
         XCTAssertLessThan(turns.map { contrastOnWhite(KeyboardLights.wheelColour(at: $0)) }.min()!, 2.0)
     }
 
-    /// Round 2's timings: the ring is short and quick (a touch's answer), the stars few and slow, the glow a leak.
+    /// Round 2's timings: the ring is short and quick (a touch's answer), the stars few and slow.
     func test_roundTwo_isQuietAndShort() {
         XCTAssertTrue((0.5...1.5).contains(KeyboardLights.rippleSeconds))
         XCTAssertTrue((1...3).contains(KeyboardLights.rippleReach))
@@ -142,6 +145,5 @@ final class KeyboardLightsTests: XCTestCase {
         XCTAssertTrue((2...4).contains(KeyboardLights.starCount))
         XCTAssertGreaterThanOrEqual(KeyboardLights.starSeconds, 1.5)
         XCTAssertGreaterThanOrEqual(KeyboardLights.starRestMost, 0)
-        XCTAssertTrue((0.5..<1).contains(KeyboardLights.underglowStrength))
     }
 }

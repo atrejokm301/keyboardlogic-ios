@@ -9,6 +9,7 @@ final class WebMicRecorder: NSObject, DictationRecorder, WKUIDelegate, WKNavigat
     /// The view the hidden web view goes in. It must be in the keyboard's window, or WebKit throttles it.
     private weak var host: UIView?
     private var webView: WKWebView?
+    private var closing: Closing?
     private var heartbeat: Timer?
     private var onAudio: (([Float]) -> Void)?
     private var onFailed: ((DictationFailure) -> Void)?
@@ -53,19 +54,43 @@ final class WebMicRecorder: NSObject, DictationRecorder, WKUIDelegate, WKNavigat
         webView.loadHTMLString(WebMicProbe.page, baseURL: WebMicProbe.baseURL)
     }
 
+    func stop() { stop {} }
+
     /// Mic off: the page stops its tracks, WebKit is told to stop capturing, and the web view goes once
-    /// WebKit confirms (at most 1 s later).
-    func stop() {
+    /// WebKit confirms (at most 1 s later): that's when `closed` is called (beta 45).
+    func stop(closed: @escaping () -> Void) {
         onAudio = nil
         onFailed = nil
         heartbeat?.invalidate()
         heartbeat = nil
-        guard let webView else { return }
-        self.webView = nil
-        Self.close(webView)
+        if let webView {
+            self.webView = nil
+            closing = Self.close(webView)
+        }
+        // Closing already, after a failure of its own say: `closed` waits for that. Never opened: at once.
+        if let closing { closing.whenOver(closed) } else { closed() }
     }
 
-    private static func close(_ webView: WKWebView) {
+    /// A microphone on its way off, and who waits for it. On the main thread, as everything WebKit calls back.
+    private final class Closing {
+        private var isOver = false
+        private var waiting: [() -> Void] = []
+
+        func whenOver(_ then: @escaping () -> Void) {
+            if isOver { then() } else { waiting.append(then) }
+        }
+
+        func finish() {
+            isOver = true
+            let waiting = self.waiting
+            self.waiting = []
+            waiting.forEach { $0() }
+        }
+    }
+
+    @discardableResult
+    private static func close(_ webView: WKWebView) -> Closing {
+        let closing = Closing()
         webView.evaluateJavaScript("stopCapture(); 0")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "capture")
         webView.uiDelegate = nil
@@ -73,9 +98,11 @@ final class WebMicRecorder: NSObject, DictationRecorder, WKUIDelegate, WKNavigat
         let remove = Once<Void> { _ in
             webView.stopLoading()
             webView.removeFromSuperview()
+            closing.finish()
         }
         webView.setMicrophoneCaptureState(.none) { remove(()) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { remove(()) }
+        return closing
     }
 
     // MARK: Messages from the page

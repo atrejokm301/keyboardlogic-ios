@@ -21,8 +21,9 @@ public struct NeuralSwipeSettings: Equatable, Sendable {
     public var pruneLetterBonus: Double = 2.0
     /// The same for whole words.
     public var letterBonus: Double = 2.5
-    /// What each step up the frequency scale (1.15 times as common) is worth.
-    public var frequencyWeight: Double = 0.07
+    /// What each step up the frequency scale (1.09 times as common, `WordScale`) is worth. 0.07 until beta 50, when the
+    /// Spanish numbers changed; 0.08 then did better in Spanish and no worse in English (0.05–0.10 tried).
+    public var frequencyWeight: Double = 0.08
     /// What a word of the other language costs, when the words before say which one is being written.
     /// (6 scored 0.04 points better on English-only public swipes; 4 keeps switching languages easier.)
     public var otherLanguageCost: Double = 4
@@ -31,6 +32,19 @@ public struct NeuralSwipeSettings: Equatable, Sendable {
     /// What a word just swiped here and deleted costs (`DeletedSwipes`). At 6 the deleted word came back
     /// first 36 times in 8,000 public swipes; at 12 twice, and 20 did no better.
     public var demotedCost: Double = 12
+    /// Beta 50: how much the line itself counts beside what the network read (`SwipeLineFit`; only when `decode` is given
+    /// the points): the classic reader's cost of each word, how far from the word's last key the finger lifted, and a
+    /// last hop to a neighbour, which the network makes up ("la" → "las") more often than it misses. Measured on public
+    /// recordings, words before counted: Spanish 88.2 → 89.5%, English 90.3 → 90.8% (held out). Learning the balance of all
+    /// the measures by regression did no better on recordings held back.
+    public var lineWeight: Double = 0.4
+    public var liftWeight: Double = 0.6
+    public var shortHopCost: Double = 0.3
+    /// Beta 50: the most a word of the other language costs when the leaning is known (`SwipeLean`: that much, natural log).
+    public var mostLanguageCost: Double = 5
+    /// Beta 50: what the user's own use of a word is worth (`SwipeHabits`, natural log): as much as the lists'
+    /// numbers.
+    public var habitWeight: Double = 0.95
     public init() {}
 
     /// The bonus from the words before (`SwipeContextBonus`) in this decoder's units: 0.8, the same balance against a
@@ -72,26 +86,54 @@ public struct NeuralSwipeDecoder: Sendable {
     }
 
     /// Beta 35: `decode`, and from the same search the word that comes first without `bonus` (the words before): the
-    /// swiped line's own best word, for `SwipeTraced.choose`. The search doesn't depend on the bonus, so this is exactly
-    /// what a second decode without it would put first (one search, not two). Nil when `bonus` is empty.
+    /// user's own line's best word, for `SwipeTraced.choose`. The search doesn't depend on the bonus, so this is exactly
+    /// what a second decode without it would put first (review of beta 35: one search, not two). Nil when `bonus` is
+    /// empty. Beta 50: `lean` says how surely which language is being written (`SwipeLean`) in place of `prefer`'s yes or
+    /// no; `points` is the finger's line, measured beside the network (`SwipeLineFit`; left out when empty); `habits` is
+    /// what each word gains from how often the user writes it (`SwipeHabits.gains`), before or without any words before.
     public func decodeWithOwn(emissions: [Float], frames: Int, firstKey: UInt8? = nil, prefer: SwipeLanguages? = nil,
-                              limit: Int = 5, bonus: [String: Float] = [:],
-                              demoted: Set<String> = []) -> (found: [SwipeCandidate], own: SwipeCandidate?) {
+                              limit: Int = 5, bonus: [String: Float] = [:], demoted: Set<String> = [], lean: Float? = nil,
+                              points: [KeyPoint] = [], habits: [String: Float] = [:]) -> (found: [SwipeCandidate], own: SwipeCandidate?) {
         guard let keys, limit > 0, frames > 0 else { return ([], nil) }
         let width = keys.letters.count + 1
         guard emissions.count == frames * width else { return ([], nil) }
+        let line = settings.lineWeight > 0 || settings.liftWeight > 0 ? SwipeLineFit(points) : nil
+        return emissions.withUnsafeBufferPointer { e in
+            ranked(prefer: prefer, limit: limit, bonus: bonus, demoted: demoted, lean: lean, line: line, habits: habits) {
+                Self.search($0, e, frames: frames, width: width, firstKey: firstKey, settings: settings)
+            }
+        }
+    }
 
+    /// Beta 56: `decodeWithOwn` for a word both thumbs swiped, from each finger's stroke (`TwoThumbSearch`).
+    public func decodeWithOwn(strokes: [ThumbStroke], limit: Int = 5, bonus: [String: Float] = [:], demoted: Set<String> = [],
+                              lean: Float? = nil, habits: [String: Float] = [:],
+                              thumbs: TwoThumbSettings = TwoThumbSettings()) -> (found: [SwipeCandidate], own: SwipeCandidate?) {
+        guard let keys, limit > 0 else { return ([], nil) }
+        return ranked(prefer: nil, limit: limit, bonus: bonus, demoted: demoted, lean: lean, line: nil, habits: habits) {
+            TwoThumbSearch.search($0, strokes, keys: keys, settings: thumbs)
+        }
+    }
+
+    /// The words at the ends `search` finds in each list's tree, likeliest first, and the first without `bonus`.
+    private func ranked(prefer: SwipeLanguages?, limit: Int, bonus: [String: Float], demoted: Set<String>, lean: Float?,
+                        line: SwipeLineFit?, habits: [String: Float],
+                        search: (SwipeTrie) -> [End]) -> (found: [SwipeCandidate], own: SwipeCandidate?) {
+        guard let keys else { return ([], nil) }
+        let prefer = lean.map(SwipeLean.language) ?? prefer
+        let otherLanguage = lean.map { min(settings.mostLanguageCost, Double(abs($0))) } ?? settings.otherLanguageCost
         func languageCost(_ languages: SwipeLanguages) -> Double {
             guard !languages.contains(.own) else { return 0 }
             let flagged = languages.contains(.flagged) ? settings.flaggedCost : 0
             guard let prefer, languages.isDisjoint(with: prefer) else { return flagged }
-            return flagged + settings.otherLanguageCost
+            return flagged + otherLanguage
         }
         func adjustment(_ word: String) -> Double {
-            guard !bonus.isEmpty || !demoted.isEmpty else { return 0 }
+            guard !bonus.isEmpty || !demoted.isEmpty || !habits.isEmpty else { return 0 }
             let lowered = word.lowercased()
             var change: Double = 0
             if let gain = bonus[lowered], gain > 0 { change -= Double(gain) }
+            if let gain = habits[lowered], gain > 0 { change -= settings.habitWeight * Double(gain) }
             if demoted.contains(lowered) { change += settings.demotedCost }
             return change
         }
@@ -102,37 +144,40 @@ public struct NeuralSwipeDecoder: Sendable {
         // Within one list they also share the likelihood to the last bit; across lists it can differ a hair,
         // as each list's search keeps other partial words, so the id comes from the keys themselves.
         var pathOf: [[UInt8]: Int] = [:]
-        emissions.withUnsafeBufferPointer { e in
-            for source in sources {
-                let ends = Self.search(source.trie, e, frames: frames, width: width, firstKey: firstKey, settings: settings)
-                source.lexicon.data.withUnsafeBytes { raw in
-                    func word32(_ at: Int) -> Int { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
-                    let lexicon = source.lexicon
-                    for end in ends {
-                        let keysFrom = word32(lexicon.groupKeyOffset + end.group * 4)
-                        let keysTo = word32(lexicon.groupKeyOffset + end.group * 4 + 4)
-                        let traced = Array(raw[(lexicon.keyBlob + keysFrom)..<(lexicon.keyBlob + keysTo)])
-                        let path = pathOf[traced] ?? pathOf.count
-                        pathOf[traced] = path
-                        let base = end.likelihood + settings.letterBonus * Double(end.depth)
-                        let from = word32(lexicon.groupFirstWord + end.group * 4), to = word32(lexicon.groupFirstWord + end.group * 4 + 4)
-                        for index in from..<to {
-                            let frequency = raw[lexicon.wordFrequency + index]
-                            let languages = SwipeLanguages(rawValue: raw[lexicon.wordFlags + index])
-                            let text = lexicon.text(of: index, in: raw)
-                            let score = base + settings.frequencyWeight * Double(frequency) - languageCost(languages) - adjustment(text)
-                            let candidate = SwipeCandidate(word: text, frequency: frequency, languages: languages,
-                                                           cost: Float(-score), fit: Float(-end.likelihood), path: path)
-                            if let at = seen[text] {
-                                var both = languages.union(found[at].languages)
-                                if both.contains(.own) { both.remove(.flagged) }
-                                let better = candidate.cost < found[at].cost ? candidate : found[at]
-                                found[at] = SwipeCandidate(word: better.word, frequency: better.frequency, languages: both,
-                                                           cost: better.cost, fit: better.fit, path: found[at].path)
-                            } else {
-                                seen[text] = found.count
-                                found.append(candidate)
-                            }
+        for source in sources {
+            let ends = search(source.trie)
+            source.lexicon.data.withUnsafeBytes { raw in
+                func word32(_ at: Int) -> Int { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
+                let lexicon = source.lexicon
+                for end in ends {
+                    let keysFrom = word32(lexicon.groupKeyOffset + end.group * 4)
+                    let keysTo = word32(lexicon.groupKeyOffset + end.group * 4 + 4)
+                    let traced = Array(raw[(lexicon.keyBlob + keysFrom)..<(lexicon.keyBlob + keysTo)])
+                    let path = pathOf[traced] ?? pathOf.count
+                    pathOf[traced] = path
+                    var base = end.likelihood + settings.letterBonus * Double(end.depth)
+                    if let line {
+                        let measured = line.measure(traced, keys: keys)
+                        base -= settings.lineWeight * Double(measured.line) + settings.liftWeight * Double(measured.lift)
+                            + (measured.endsShort ? settings.shortHopCost : 0)
+                    }
+                    let from = word32(lexicon.groupFirstWord + end.group * 4), to = word32(lexicon.groupFirstWord + end.group * 4 + 4)
+                    for index in from..<to {
+                        let frequency = raw[lexicon.wordFrequency + index]
+                        let languages = SwipeLanguages(rawValue: raw[lexicon.wordFlags + index])
+                        let text = lexicon.text(of: index, in: raw)
+                        let score = base + settings.frequencyWeight * Double(frequency) - languageCost(languages) - adjustment(text)
+                        let candidate = SwipeCandidate(word: text, frequency: frequency, languages: languages,
+                                                       cost: Float(-score), fit: Float(-end.likelihood), path: path)
+                        if let at = seen[text] {
+                            var both = languages.union(found[at].languages)
+                            if both.contains(.own) { both.remove(.flagged) }
+                            let better = candidate.cost < found[at].cost ? candidate : found[at]
+                            found[at] = SwipeCandidate(word: better.word, frequency: better.frequency, languages: both,
+                                                       cost: better.cost, fit: better.fit, path: found[at].path)
+                        } else {
+                            seen[text] = found.count
+                            found.append(candidate)
                         }
                     }
                 }

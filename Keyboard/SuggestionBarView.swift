@@ -7,9 +7,9 @@ import SpikeKit
 /// - right, one more word.
 ///
 /// When no word is being typed the bar is empty except for a settings circle on the left and, where dictation
-/// is allowed, the mic on the right (build 20: three bold bars on a pill), plus ⚡ (beta 25) and, on the Duo's
-/// inner screen, the circle that splits or joins the keys (beta 38); while typing, both make room so the slots
-/// line up over the keys like Apple's.
+/// is allowed, the mic on the right (build 20), plus ⚡ (beta 25) and, on the Duo's inner screen, the circle
+/// that splits or joins the keys (beta 38); while typing, all but the settings circle make room for the words
+/// (`makeRoom`).
 ///
 /// Build 34: between words (after a space) the slots can hold guesses for the next word instead: the circle and
 /// the mic stay, the best guess sits in the middle, and holding a guess offers to forget it.
@@ -33,19 +33,11 @@ final class SuggestionBarView: UIView {
     var onSplit: (() -> Void)?
     /// Beta 25: the ⚡ circle shows beside the settings circle (Full Access on: hot keys live in the shared folder).
     var showsHotKeys = false {
-        didSet {
-            guard showsHotKeys != oldValue else { return }
-            hotKeyButton.isHidden = !showsHotKeys || settingsButton.isHidden
-            setNeedsLayout()
-        }
+        didSet { if showsHotKeys != oldValue { makeRoom() } }
     }
     /// Beta 38: the split circle shows after the other two (only where the keys can split: the Duo's inner screen).
     var showsSplit = false {
-        didSet {
-            guard showsSplit != oldValue else { return }
-            splitButton.isHidden = !showsSplit || settingsButton.isHidden
-            setNeedsLayout()
-        }
+        didSet { if showsSplit != oldValue { makeRoom() } }
     }
     /// The keys are in two halves now: the circle joins them, else it splits them.
     var keysAreSplit = false {
@@ -53,11 +45,17 @@ final class SuggestionBarView: UIView {
     }
     /// Dictation is allowed here (Full Access on, not a password or code field).
     var showsMic = false {
-        didSet {
-            guard showsMic != oldValue else { return }
-            micButton.isHidden = !showsMic || (!showsNext && words[0] != nil)
-            setNeedsLayout()
-        }
+        didSet { if showsMic != oldValue { makeRoom() } }
+    }
+
+    /// The other buttons make room while the slots hold the word being typed or just swiped. Beta 47: the settings circle stays:
+    /// the way to the other keyboards is in there now.
+    private func makeRoom() {
+        let typing = !showsNext && words[0] != nil
+        hotKeyButton.isHidden = !showsHotKeys || typing
+        splitButton.isHidden = !showsSplit || typing
+        micButton.isHidden = !showsMic || typing
+        setNeedsLayout()
     }
 
     private let settingsButton = BarButton(type: .custom)
@@ -228,12 +226,8 @@ final class SuggestionBarView: UIView {
             slot.configuration = Self.slotConfiguration(title, emphasized: isCorrection)
             slot.accessibilityLabel = spokenLabel(word, slot: Slot(rawValue: index) ?? .right)
         }
-        settingsButton.isHidden = words[0] != nil
-        hotKeyButton.isHidden = !showsHotKeys || words[0] != nil
-        splitButton.isHidden = !showsSplit || words[0] != nil
-        micButton.isHidden = !showsMic || words[0] != nil
+        makeRoom()
         if note != nil { slots.forEach { $0.isHidden = true } }
-        setNeedsLayout()
     }
 
     /// Build 34: guesses for the next word, best first (up to three): the best goes in the middle, the
@@ -257,12 +251,8 @@ final class SuggestionBarView: UIView {
             slot.accessibilityLabel = "Next word: \(word)"
             slot.accessibilityHint = "Hold to stop suggesting it"
         }
-        settingsButton.isHidden = false
-        hotKeyButton.isHidden = !showsHotKeys
-        splitButton.isHidden = !showsSplit
-        micButton.isHidden = !showsMic
+        makeRoom()
         if note != nil { slots.forEach { $0.isHidden = true } }
-        setNeedsLayout()
     }
 
     /// The "Forget" offer for a held guess, in place of the guesses; it goes by itself after a few seconds.
@@ -311,12 +301,10 @@ final class SuggestionBarView: UIView {
         hotKeyButton.frame = settingsButton.frame.offsetBy(dx: circle + Design.Space.sm, dy: 0)
         // Beta 38: after ⚡, or in its place when it isn't there.
         splitButton.frame = (showsHotKeys ? hotKeyButton : settingsButton).frame.offsetBy(dx: circle + Design.Space.sm, dy: 0)
-        // Build 34: next-word guesses sit between the settings circle and the mic, which stay.
-        var left = side, right = bounds.width - side
-        if showsNext || note != nil {
-            left = ([hotKeyButton, splitButton].last { !$0.isHidden } ?? settingsButton).frame.maxX + 4
-            if !micButton.isHidden { right = micButton.frame.minX - 4 }
-        }
+        // Build 34: next-word guesses sit between the circles and the mic. Beta 47: the words being typed too, with only the
+        // settings circle beside them (the others make room).
+        let left = ([hotKeyButton, splitButton].last { !$0.isHidden } ?? settingsButton).frame.maxX + 4
+        let right = micButton.isHidden ? bounds.width - side : micButton.frame.minX - 4
         noteButton.frame = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
         if let note, let shortNote {
             let fits = (note as NSString).size(withAttributes: [.font: KeyboardLook.suggestionFont]).width

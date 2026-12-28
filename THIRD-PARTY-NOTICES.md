@@ -18,8 +18,19 @@ These parts of KeyboardLogic come from other people, each under its own licence.
   [LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) (`dictionaries/`).
 - Copyright (c) 2008, The Android Open Source Project, under the Apache License 2.0. Its notice, which also says "Includes
   Dictionaries © Lexiteria LLC. Used by permission.", is in `Licenses/Android-LatinIME-NOTICE.txt`.
-- Changed: rare words left out, the two lists joined in one file, the numbers of everyday chat words raised, and the
-  words of `WordLists/salvadoreno.txt` and `WordLists/biblia.txt` added.
+- Changed: rare words left out, the two lists joined in one file, the numbers of everyday chat words raised, the
+  words of `WordLists/salvadoreno.txt` and `WordLists/biblia.txt` added, everyday Spanish words and verb forms added, and
+  the Spanish words' numbers weighed anew with how often each is said (see OpenSubtitles).
+
+### OpenSubtitles
+
+- Files: `Keyboard/known-words.txt` (names and shorthand autocorrect leaves alone) and the Spanish words' numbers in
+  `Keyboard/swipe-words.bin`.
+- Counted from part of the English and Spanish film subtitles in
+  [OPUS OpenSubtitles v2018](https://opus.nlpl.eu/OpenSubtitles.php), which come from
+  [www.opensubtitles.org](http://www.opensubtitles.org/). Pierre Lison and Jörg Tiedemann, "OpenSubtitles2016: Extracting
+  Large Parallel Corpora from Movie and TV Subtitles", LREC 2016.
+- Changed: only how often each word turns up is kept, no subtitles.
 
 ### Tatoeba sentences
 

@@ -1,16 +1,16 @@
 import Foundation
 
-/// Beta 17: the light on Background Black. The keys stay near black on black; one RGB light runs slowly through
-/// thin shapes: the keys' outlines (Edge Lit), a line along the top (Light Bar), each key's bottom edge (Prism), a
-/// ring round space and return (Halo), or the letters themselves, fading in and out (Breathe). It moves while keys
-/// are pressed and settles a few seconds after; Reduce Motion keeps it still. No tint on Black.
-/// Beta 19 added the light under the whole keyboard, seen round the keys (Underglow), the letters in the colours
-/// without a breath (Spectrum), a ring from the key pressed (Ripple), and a few keys lighting up here and there
-/// (Starfield). New names go at the end: the phone keeps them.
+/// Beta 17: the light on Backgrounds RGB and Black. One RGB light runs slowly through thin shapes: the keys' outlines (Edge
+/// Lit), a line along the top (Light Bar), each key's bottom edge (Prism), a ring round space and return (Halo), or the letters
+/// themselves, fading in and out (Breathe). It moves while typing and settles a few seconds after; Reduce Motion keeps it
+/// still. No tint with it. Beta 19, round 2: the letters in the colours without a breath (Spectrum), a ring from the key the
+/// user presses (Ripple), and a few keys lighting up here and there (Starfield). Beta 48: Underglow, the light under the whole
+/// keyboard, is gone. Its name stays retired: a phone may still have "underglow" saved, and that reads as Edge Lit. A light is
+/// on or round a key, or a thin line; none fills the space behind them (`KeyboardBackdrop`).
 public enum KeyboardLights: String, CaseIterable, Sendable {
-    case edge, lightBar, prism, halo, breathe, underglow, spectrum, ripple, starfield
+    case edge, lightBar, prism, halo, breathe, spectrum, ripple, starfield
 
-    /// Picked when nothing is saved (or a name this build doesn't know).
+    /// Picked when nothing is saved (or a name this build doesn't know, like "underglow").
     public static let standard: KeyboardLights = .edge
 
     public static func load(_ raw: String?) -> KeyboardLights { raw.flatMap(Self.init(rawValue:)) ?? .standard }
@@ -22,7 +22,6 @@ public enum KeyboardLights: String, CaseIterable, Sendable {
         case .prism: return "Prism"
         case .halo: return "Halo"
         case .breathe: return "Breathe"
-        case .underglow: return "Underglow"
         case .spectrum: return "Spectrum"
         case .ripple: return "Ripple"
         case .starfield: return "Starfield"
@@ -40,7 +39,6 @@ public enum KeyboardLights: String, CaseIterable, Sendable {
         case .prism: return 30
         case .halo: return 6
         case .breathe: return 16
-        case .underglow: return 12
         case .spectrum: return 7
         // Ripple and Starfield don't slide: this turns the colour each ring or star takes.
         case .ripple: return 10
@@ -57,9 +55,6 @@ public enum KeyboardLights: String, CaseIterable, Sendable {
     /// Spectrum: the letters in nearly the wheel's own colours. Unlifted, violet and its blend into pink fall to
     /// 4.05:1 on a key; a tenth of the way to white keeps every point of the wheel at 4.5:1 or more.
     public static let spectrumLift = 0.1
-
-    /// Underglow: how strong the light round the keys is (under 1: the light leaks, it doesn't shine).
-    public static let underglowStrength = 0.8
 
     /// Ripple: seconds for a ring to run out from the pressed key and die away.
     public static let rippleSeconds = 0.9
@@ -138,11 +133,9 @@ public enum KeyboardLights: String, CaseIterable, Sendable {
                 from.blue + (to.blue - from.blue) * part)
     }
 
-    /// The keys on Black: near black on the black background.
+    /// The dark keys under a light (Black's always, RGB's in Dark Mode): near black.
     public static let keyGrey = 0.07
-    /// A key held down on Black.
-    public static let keyPressedGrey = 0.18
-    /// The return key on Black, solid: a deep violet from the wheel, so its white word reads. Halo keeps return
-    /// dark: its ring is the light.
+    /// The return key under a light, solid: a deep violet from the wheel, so its white word reads. Halo keeps return
+    /// like the other keys: its ring is the light.
     public static let returnFill = (red: 0.40, green: 0.26, blue: 1.00)
 }

@@ -15,9 +15,9 @@ public enum KeyKind: Equatable, Sendable {
     case delete
     case page(KeyboardPage)
     case globe
-    /// Opens the keyboard's own emoji panel (a third-party keyboard can't open Apple's). Acts only
-    /// when its finger lifts, never through rollover.
-    case emoji
+    /// Beta 55: puts the keyboard away. Acts only when its finger lifts, never through rollover. It has the emoji key's old
+    /// place; the emoji come from holding return.
+    case hide
 }
 
 /// One key placed on the keyboard. Frames are in the typing view's coordinates (the bar included).
@@ -215,8 +215,14 @@ public enum TouchZone: Equatable, Sendable {
 public struct KeyboardLayout {
     public let page: KeyboardPage
     public let metrics: KeyboardMetrics
+    /// A globe between 123 and the hide key. Since beta 47 the keyboard never asks for it (see `build`).
     public let showsGlobe: Bool
     public let keys: [LaidOutKey]
+
+    /// Beta 47: how much of the bottom row return takes, in letter keys with their gaps; Apple's takes 2.5. At 1.5 it begins
+    /// where m ends, a little wider than delete above it (62.7 pt on the folded Duo, 108.5 before), and the space bar gets the
+    /// rest.
+    static let returnKeys: CGFloat = 1.5
 
     static let letterRows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
     static let numberRows = ["1234567890", "-/:;()$&@\"", ".,?!'"]
@@ -276,18 +282,16 @@ public struct KeyboardLayout {
         }
         add("delete", .delete, x: m.width - m.sideInset - wide, width: wide, row: 2)
 
-        // Row 3 is Apple's (measured from a screenshot of Apple's keyboard): 123 and the emoji key,
-        // the space bar from the left edge of x to the right edge of n, and return from the left edge
-        // of m to the edge. The two keys on the left together are as wide as return, so the space bar
-        // sits in the middle. The same on every page. When iOS asks for a globe, it goes between 123
-        // and the emoji key, and the space bar starts at c.
+        // Row 3: 123 and the hide key (beta 55; the emoji key before) where Apple's 123 and emoji are, so the space bar starts
+        // under x. Since beta 47 it runs on to the end of m, and return has what's left. The same on every page. With a globe
+        // (not since beta 47: the emoji key beside it was too easy to hit) the space bar starts at c.
         let toSpace = (showsGlobe ? 3.5 : 2.5) * m.pitch   // from the side inset to x (to c with a globe)
         let spaceStart = m.sideInset + toSpace
-        let spaceEnd = m.width - m.sideInset - 2.5 * m.pitch
+        let spaceEnd = m.width - m.sideInset - returnKeys * m.pitch
         var left: [(String, KeyKind)] = [page == .letters ? ("page-numbers", .page(.numbers))
                                                           : ("page-letters", .page(.letters))]
         if showsGlobe { left.append(("globe", .globe)) }
-        left.append(("emoji", .emoji))
+        left.append(("hide", .hide))
         let leftWidth = (spaceStart - gap - m.sideInset - CGFloat(left.count - 1) * gap) / CGFloat(left.count)
         for (index, (id, kind)) in left.enumerated() {
             add(id, kind, x: m.sideInset + CGFloat(index) * (leftWidth + gap), width: leftWidth, row: 3)
@@ -340,12 +344,22 @@ public struct KeyboardLayout {
         let m = metrics
         guard point.y >= m.touchTop, point.y <= m.totalHeight, point.x >= 0, point.x <= m.width else { return nil }
         let row = self.row(at: point.y)
+        guard let nearest = nearestKey(to: point.x, row: row) else { return nil }
+        guard Self.staysInItself(nearest.kind) else { return nearest }
+        if let space = keys.first(where: { $0.kind == .space && touchArea(for: $0).contains(point) }) { return space }
+        return point.y < nearest.frame.minY ? nearestKey(to: point.x, row: row - 1) : nearest
+    }
+
+    /// Beta 47: return and the key after 123 (hide; the emoji key then) take only what lands on them, the two easiest to hit by
+    /// mistake: the gap beside them is the space bar's, the one above them the upper row's (over return that's delete's). A return
+    /// by mistake can send a message; one that just misses costs a second tap.
+    private static func staysInItself(_ kind: KeyKind) -> Bool { kind == .returnKey || kind == .hide }
+
+    /// The row's key nearest to `x`. Build 29: between the halves, past a key's reach, none (a touch there types nothing).
+    private func nearestKey(to x: CGFloat, row: Int) -> LaidOutKey? {
         let inRow = keys.filter { $0.row == row }
-        let nearest = inRow.min {
-            Self.horizontalDistance(point.x, $0.frame) < Self.horizontalDistance(point.x, $1.frame)
-        }
-        // Build 29: between the halves, past a key's reach, a touch types nothing.
-        if let nearest, isBetweenHalves(point.x, nearest: nearest, inRow: inRow) { return nil }
+        guard let nearest = inRow.min(by: { Self.horizontalDistance(x, $0.frame) < Self.horizontalDistance(x, $1.frame) }),
+              !isBetweenHalves(x, nearest: nearest, inRow: inRow) else { return nil }
         return nearest
     }
 
@@ -392,16 +406,21 @@ public struct KeyboardLayout {
     /// through the gaps between rows; the top row's starts at `touchTop`, the bottom row's runs to the
     /// bottom), and sideways halfway through the gaps to its neighbours (to the view's edges for the
     /// first and last). The globe's button covers this, so no tap near the globe is lost. Split (build 29),
-    /// a key beside the room between the halves reaches `splitReach` into it.
+    /// a key beside the room between the halves reaches `splitReach` into it. Beta 47: return and the hide key end where they're
+    /// drawn, toward the space bar and the row above (whose keys' areas leave out the strip they get there).
     public func touchArea(for key: LaidOutKey) -> CGRect {
         let m = metrics
         let row = keys.filter { $0.row == key.row }
         guard let index = row.firstIndex(where: { $0.id == key.id }) else { return key.frame }
         let reach = m.isSplit ? m.splitReach : .greatestFiniteMagnitude
-        let left = index > 0 ? max((row[index - 1].frame.maxX + key.frame.minX) / 2, key.frame.minX - reach) : 0
-        let right = index + 1 < row.count ? min((key.frame.maxX + row[index + 1].frame.minX) / 2, key.frame.maxX + reach)
-                                          : m.width
-        let top = key.row == 0 ? m.touchTop : m.rowTop(key.row) - m.rowGap / 2
+        func border(_ a: LaidOutKey, _ b: LaidOutKey) -> CGFloat {
+            if a.kind == .space, Self.staysInItself(b.kind) { return b.frame.minX }
+            if b.kind == .space, Self.staysInItself(a.kind) { return a.frame.maxX }
+            return (a.frame.maxX + b.frame.minX) / 2
+        }
+        let left = index > 0 ? max(border(row[index - 1], key), key.frame.minX - reach) : 0
+        let right = index + 1 < row.count ? min(border(key, row[index + 1]), key.frame.maxX + reach) : m.width
+        let top = key.row == 0 ? m.touchTop : Self.staysInItself(key.kind) ? key.frame.minY : m.rowTop(key.row) - m.rowGap / 2
         let bottom = key.row == 3 ? m.totalHeight : m.rowTop(key.row) + m.keyHeight + m.rowGap / 2
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
@@ -430,6 +449,7 @@ public struct KeyboardLayout {
     /// left half and to the left from keys on the right half, and stays inside the view.
     public func variantCells(for key: LaidOutKey, count: Int) -> [CGRect] {
         guard count > 0 else { return [] }
+        guard count <= Self.mostInOneRow else { return variantRows(for: key, count: count) }
         let cellWidth = max(key.frame.width, 32)
         let cellHeight = min(metrics.keyHeight, 48)
         let total = CGFloat(count) * cellWidth
@@ -443,9 +463,40 @@ public struct KeyboardLayout {
         }
     }
 
-    /// The variant under the finger: the cell whose centre is nearest.
-    public static func variantIndex(at x: CGFloat, cells: [CGRect]) -> Int? {
-        cells.indices.min { abs(cells[$0].midX - x) < abs(cells[$1].midX - x) }
+    /// A longer menu gets two rows (beta 52: m has ten).
+    static let mostInOneRow = 8
+
+    /// Beta 52: two rows. The first variant is over the key, in the middle of the lower row; the next ones stand to its right,
+    /// then the ones after them to its left, and the rest fill the upper row from left to right. So none is further than two
+    /// cells across and one up (of ten), where one row would go off the screen.
+    private func variantRows(for key: LaidOutKey, count: Int) -> [CGRect] {
+        let side = ((count + 1) / 2) / 2, columns = 2 * side + 1
+        // (No wider than on the folded Duo's keys, about: on its inner screen a slide would be long, and the menu wouldn't fit around m.)
+        let width = min(max(key.frame.width, 32), 48), height = min(metrics.keyHeight, 48)
+        let total = CGFloat(columns) * width
+        let minX = min(max(key.frame.midX - total / 2, Self.edge), metrics.width - Self.edge - total)
+        let lower = max(Self.edge + height, key.frame.minY + metrics.keyHeight * 0.25 - height)
+        return (0..<count).map { index in
+            let column: Int
+            switch index {
+            case 0...side: column = side + index
+            case ..<columns: column = 2 * side - index
+            default: column = index - columns
+            }
+            return CGRect(x: minX + CGFloat(column) * width, y: index < columns ? lower : lower - height, width: width, height: height)
+        }
+    }
+
+    /// The variant under the finger: the cell whose centre is nearest across. In two rows the finger counts from where it was
+    /// when the menu opened (`openedAt`), as if it had been on the first one: the next is always the same slide away,
+    /// wherever on the key it landed, and half a cell up is the upper row (the menu stands above the key: pointing at that
+    /// row would mean going up two).
+    public static func variantIndex(at point: CGPoint, openedAt: CGPoint, cells: [CGRect]) -> Int? {
+        guard let first = cells.first else { return nil }
+        let twoRows = cells.contains { $0.minY < first.minY }
+        let isUp = twoRows && openedAt.y - point.y > first.height / 2
+        let x = twoRows ? first.midX + point.x - openedAt.x : point.x
+        return cells.indices.filter { (cells[$0].minY < first.minY) == isUp }.min { abs(cells[$0].midX - x) < abs(cells[$1].midX - x) }
     }
 
     static let edge: CGFloat = 2

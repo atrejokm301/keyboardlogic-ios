@@ -1,7 +1,7 @@
 import XCTest
 @testable import SpikeKit
 
-/// Beta 14: pastel tints over the keys and the background.
+/// Beta 14: pastel tints on the keys.
 final class KeyboardTintTests: XCTestCase {
     func test_noneIsTheDefault_andUnknownNamesFallBackToIt() {
         XCTAssertEqual(KeyboardTint.load(nil), KeyboardTint.none)

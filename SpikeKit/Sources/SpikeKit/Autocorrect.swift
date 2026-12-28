@@ -1,30 +1,13 @@
 import CoreGraphics
 import Foundation
 
-// Build 5's autocorrect. Apple's spelling dictionaries (UITextChecker) supply the words; this file
-// decides which word was meant, using where each finger actually came down. Everything here is in
-// memory only: no word, guess or tap position is ever written anywhere.
+// Build 5's autocorrect, on the keyboard's own dictionary since beta 53 (`KeyboardDictionary`; Apple's UITextChecker supplied the
+// words until then). This file decides which word the user meant, using where each finger actually came down. Everything here is
+// in memory only: no word, guess or tap position is ever written anywhere.
 
 /// The keyboard's two languages, often mixed in the same conversation.
 public enum WordLanguage: String, CaseIterable, Sendable {
     case english, spanish
-}
-
-/// Apple's spelling dictionaries behind a protocol, so the rules run on the Mac against answers
-/// recorded from the real UITextChecker. The keyboard's version wraps UITextChecker.
-public protocol SpellingSource {
-    func isWord(_ word: String, in language: WordLanguage) -> Bool
-    /// Corrections for a misspelled word, best first.
-    func guesses(for word: String, in language: WordLanguage) -> [String]
-    /// Words that start with `prefix`, most likely first.
-    func completions(for prefix: String, in language: WordLanguage) -> [String]
-}
-
-/// How common words are, for choosing among Apple's guesses (autocorrect step 2, 2026-12-14): 0–255 on the
-/// Android word lists' scale (each step up is 1.15 times as common), whatever the word's capitals; nil for
-/// a word the list doesn't have. The keyboard's swipe word list (`SwipeLexicon`) is one.
-public protocol WordFrequencies {
-    func frequency(of word: String) -> UInt8?
 }
 
 /// One character of the word being typed, and how it got there.
@@ -117,6 +100,8 @@ public enum Letters {
 public enum TouchAlignment {
     public static let extraLetter = 3.5
     public static let doubledExtraLetter = 2.0
+    /// Beta 53: one finger on two keys at once ("hgola"): an extra letter whose key is next to the one before or after it.
+    public static let rolledExtraLetter = 2.2
     public static let missingLetter = 2.5
     public static let missingDoubledLetter = 1.5
     public static let missingApostrophe = 0.3
@@ -129,6 +114,8 @@ public enum TouchAlignment {
     /// keys.
     public static let soundAlike = 2.0
     static let soundAlikePairs: Set<String> = ["sc", "sz", "cz", "bv", "gj", "ck"]
+    /// Beta 53: two words with no space between them.
+    public static let missedSpace = 1.5
     /// How far taps stray from a key's centre, in keys.
     public static let spread = 0.5
 
@@ -137,6 +124,7 @@ public enum TouchAlignment {
         let taps = typed.map { (letter: $0.text.first ?? " ", origin: $0.origin) }
         let target = Array(word)
         let n = taps.count, m = target.count
+        let extra = extraCosts(taps, keys: keys)
         var table = [[Double]](repeating: [Double](repeating: .infinity, count: m + 1), count: n + 1)
         table[0][0] = 0
         for i in 0...n {
@@ -145,10 +133,7 @@ public enum TouchAlignment {
                 if i > 0, j > 0 {
                     best = table[i - 1][j - 1] + match(taps[i - 1], target[j - 1], keys)
                 }
-                if i > 0 {
-                    let doubled = i > 1 && Letters.base(taps[i - 1].letter) == Letters.base(taps[i - 2].letter)
-                    best = min(best, table[i - 1][j] + (doubled ? doubledExtraLetter : extraLetter))
-                }
+                if i > 0 { best = min(best, table[i - 1][j] + extra[i - 1]) }
                 if j > 0 {
                     best = min(best, table[i][j - 1] + missing(target, at: j - 1))
                 }
@@ -164,6 +149,30 @@ public enum TouchAlignment {
         return table[n][m]
     }
 
+    /// What it costs to take each tap for one too many.
+    static func extraCosts(_ taps: [(letter: Character, origin: TypedLetter.Origin)], keys: LetterKeys) -> [Double] {
+        let letters = taps.map { Letters.base($0.letter) }, centres = letters.map(keys.centre(of:))
+        func touching(_ a: Int, _ b: Int) -> Bool {
+            guard letters.indices.contains(b), letters[a] != letters[b], let from = centres[a], let to = centres[b] else { return false }
+            let dx = (from.x - to.x) / keys.pitch.width, dy = (from.y - to.y) / keys.pitch.height
+            return dx * dx + dy * dy < 1.6   // the key beside it, or half over it in the next row
+        }
+        return taps.indices.map { tap in
+            if tap > 0, letters[tap] == letters[tap - 1] { return doubledExtraLetter }
+            if case .exact = taps[tap].origin { return extraLetter }   // picked from a hold menu: no slip
+            return touching(tap, tap - 1) || touching(tap, tap + 1) ? rolledExtraLetter : extraLetter
+        }
+    }
+
+    /// Beta 53: what it costs to read a letter as the space bar, which lies right under the bottom row: by how far down the finger
+    /// came, beyond the letter's own cost. Nil for a letter that isn't just above it.
+    static func spaceCost(of tap: TypedLetter, keys: LetterKeys) -> Double? {
+        guard let letter = tap.text.first.map(Letters.base), "xcvbnm".contains(letter), let centre = keys.centre(of: letter) else { return nil }
+        guard case .touch(let point) = tap.origin else { return tap.origin == .unknown ? 1 / (2 * spread * spread) : nil }
+        let down = Double((centre.y + keys.pitch.height - point.y) / keys.pitch.height)
+        return down * down / (2 * spread * spread) - match((letter, tap.origin), letter, keys)
+    }
+
     /// The cost of reading the taps as exactly what was typed.
     public static func literalCost(_ typed: [TypedLetter], keys: LetterKeys) -> Double {
         typed.reduce(0) { total, letter in
@@ -177,7 +186,7 @@ public enum TouchAlignment {
         return missingLetter
     }
 
-    private static func match(_ tap: (letter: Character, origin: TypedLetter.Origin), _ wanted: Character,
+    static func match(_ tap: (letter: Character, origin: TypedLetter.Origin), _ wanted: Character,
                               _ keys: LetterKeys) -> Double {
         let typedBase = Letters.base(tap.letter), wantedBase = Letters.base(wanted)
         var cost: Double
@@ -234,6 +243,10 @@ public enum WordRules {
         "weve": "we've", "hes": "he's", "shes": "she's",
         "thats": "that's", "whats": "what's", "wheres": "where's", "whos": "who's",
         "theres": "there's", "heres": "here's", "aint": "ain't", "yall": "y'all",
+        // Beta 53
+        "hed": "he'd", "itll": "it'll", "thatll": "that'll", "itd": "it'd", "whatll": "what'll", "wholl": "who'll", "whod": "who'd",
+        "shouldve": "should've", "couldve": "could've", "wouldve": "would've", "mightve": "might've", "mustve": "must've",
+        "oclock": "o'clock", "maam": "ma'am",
     ]
 
     public static func contraction(for lowercased: String) -> String? {
@@ -256,7 +269,7 @@ public enum WordRules {
         return letters.count >= 2 && letters.allSatisfy(\.isUppercase)
     }
 
-    /// Salvadoran (and Argentine) "vos" verb forms, which Apple's Spanish dictionary doesn't know:
+    /// Salvadoran (and Argentine) "vos" verb forms, many of which no list has without their accent:
     /// "tenés"/"tenes" (tener), "querés" (querer), "decís" (decir), and the commands "vení" (venir),
     /// "tené" (tener). A word counts if taking off -as/-es/-is and adding -ar/-er/-ir, or adding an
     /// -r, gives a real Spanish verb. Accents are ignored, since they're often skipped.
@@ -306,6 +319,12 @@ public enum WordRules {
         return isSpanishWord(plain + "r")
     }
 
+    /// What stands right before the word makes it part of something else: "#nofilter", "@familytime", "a/b", "file_name", "3pm".
+    public static func isPartOfAName(after textBefore: String?) -> Bool {
+        guard let last = textBefore?.last else { return false }
+        return "#@/\\_&=+~%$".contains(last) || last.isNumber
+    }
+
     /// The word right before the cursor ("" after a space or punctuation).
     public static func trailingWord(in text: String?) -> String {
         guard let text else { return "" }
@@ -313,25 +332,7 @@ public enum WordRules {
     }
 }
 
-/// Which language the last few words were in, if they lean one way.
-public enum LanguageGuess {
-    public static func language(of textBefore: String?, source: SpellingSource, lookBack: Int = 6) -> WordLanguage? {
-        guard let textBefore else { return nil }
-        let pieces: [Substring] = textBefore.split(whereSeparator: { (character: Character) in
-            !Letters.isWordCharacter(character)
-        })
-        let words: [String] = pieces.suffix(lookBack).filter { $0.count >= 2 }.map { String($0) }
-        var english = 0, spanish = 0
-        for word in words {
-            let isEnglish = source.isWord(word, in: .english), isSpanish = source.isWord(word, in: .spanish)
-            if isEnglish && !isSpanish { english += 1 } else if isSpanish && !isEnglish { spanish += 1 }
-        }
-        if english == spanish { return nil }
-        return english > spanish ? .english : .spanish
-    }
-}
-
-/// Apple's lexicon for keyboards: names from Contacts and text replacements (Settings › General ›
+/// What iOS hands a keyboard of the user's own: names from Contacts and the user's text replacements (Settings › General ›
 /// Keyboard › Text Replacement), plus the personal dictionary (build 13). Kept in memory only.
 public struct UserLexicon: Equatable, Sendable {
     /// Lowercased words that are never corrected (contact names, the personal dictionary's words).
@@ -399,155 +400,473 @@ public struct SuggestionStrip: Equatable, Sendable {
     }
 }
 
+/// What the keyboard knows about the moment, beyond the letters.
+public struct WritingContext: Equatable, Sendable {
+    /// Which language is being written (`SwipeLean`: above 0 Spanish, below 0 English). Nil: from the text before the word.
+    public var lean: Float?
+    /// What the words before make likelier (`SwipeContextBonus`, with `Autocorrector.contextSettings`). Nil: from the starter
+    /// file alone, without the user's own pairs.
+    public var bonus: [String: Float]?
+    /// How often the user has written the typed word themselves (`LearnedWords`, fading).
+    public var uses: Float
+    /// The words the user writes oftener than people do, and by how much (`SwipeHabits.gains`, natural log): where two words are
+    /// about as likely, the user's is the one ("ahorta": "ahorita").
+    public var habits: [String: Float]
+
+    public init(lean: Float? = nil, bonus: [String: Float]? = nil, uses: Float = 0, habits: [String: Float] = [:]) {
+        self.lean = lean
+        self.bonus = bonus
+        self.uses = uses
+        self.habits = habits
+    }
+}
+
 /// Decides the suggestion bar and the autocorrection for the word being typed.
+///
+/// Beta 53: every word is weighed two ways. The user meant exactly what the user typed, which is likelier the commoner that
+/// is ("idk", "Ken"); or the user's finger slipped on the way to another word, which is likelier the commoner that word is,
+/// the nearer the taps are to it, and the better it fits the language and the words before. `level` says how much better the
+/// second must be.
 public struct Autocorrector {
-    /// A guess is applied automatically only if its cost (beyond the typed word's own) is at most this:
-    /// one tap on a neighbouring key, one missing letter, two swapped letters, or skipped accents and
-    /// apostrophes. An extra letter or two mistakes is offered in the bar instead.
-    public static let applyThreshold = 3.0
-    /// Each step down Apple's list of guesses costs this much.
-    public static let rankCost = 0.25
-    /// A guess in the other language than the last few words costs this much.
-    public static let otherLanguageCost = 1.5
-    /// For a typed word that starts a common word ("grac" → "gracias"), more of it may still be coming,
-    /// so only small fixes are applied by themselves: accents and apostrophes, not other letters. A rare
-    /// word doesn't count: "thw" starts "thwart", but it's still fixed to "the".
-    public static let partialWordApplyThreshold = 1.0
+    /// Each step of how common a word is (1.15 times as common) is worth this much touch cost.
+    public static let commonnessWorth = 0.2 * log(1.15)
+    /// The user's own words and contact names count as this common at least (as common as "sure" or
+    /// "gracias").
+    public static let ownWordCommonness = 150.0
+    /// What the user's writing a word more than people do is worth, for each step of
+    /// `WritingContext.habits`.
+    public static let habitWorth = 0.5
+    /// A word the user has written about this often lately is one the user means (it fades, see
+    /// `LearnedWords`).
+    public static let usesThatCount: Float = 2
+    /// A word of the other language than the one being written costs this much for each step of the leaning, at most `mostLanguageCost`.
+    public static let languageCost = 0.5, mostLanguageCost = 1.5
+    /// What the words before count for: per bit, in touch cost.
+    public static let contextSettings: SwipeContextSettings = {
+        var settings = SwipeContextSettings()
+        settings.weight = 0.3
+        settings.mostBits = 6
+        return settings
+    }()
+    static let loneLetterCost = 0.6
+    /// Between two spellings of the same letters, as natural logs: a step of how common a word is, and what a point of the words
+    /// before's bonus counts (`contextSettings` keeps 0.3 of each bit: this gives the bit back).
+    static let commonnessStep = log(1.15), contextOdds = log(2) / 0.3
+    private static let twoLetters: Set<String> = ["a", "y", "o", "e", "i", "u", "de", "la", "el", "en", "me", "te", "se", "lo", "le", "no", "si", "ya", "yo", "tu", "mi", "su",
+                                                  "un", "va", "ir", "es", "al", "ni", "to", "in", "of", "is", "it", "on", "at", "my", "we", "he", "so", "do", "go",
+                                                  "be", "if", "or", "an", "am", "up", "us", "by"]
+    /// How common a word must be to be the one meant when only its accent is missing.
+    static let sameLetters = 60.0
+    /// A word with an accent the user picked is this much likelier to be meant as it stands.
+    static let careful = 1.5
+    /// An everyday word: typed, it's what the user meant, and a stretched word is taken for one only if it's this
+    /// common.
+    static let everyday = 110.0
+    /// The bar offers no near miss rarer than this.
+    static let offered = 60.0
+    /// A longer word is what's being typed at some cost, and each letter still to come adds a little: weighed so against near
+    /// misses.
+    static let unfinished = 0.6, eachLetterToCome = 0.1
+    /// The personal dictionary's spelling wins over the list's own of the same letters ("púchica" over
+    /// "puchica").
+    static let ownSpelling = 0.4
+
+    /// The keyboard's words; nil until their files are read (a moment after it opens): then nothing is changed but the
+    /// user's text replacements, and only the user's own words are offered.
+    public var dictionary: KeyboardDictionary?
+    /// The starter file of word pairs, for the language and the words before.
+    public var nextWords: NextWordTable?
+    public var keys: LetterKeys
+    public var lexicon: UserLexicon
+    /// How much is changed by itself.
+    public var rules: CorrectionRules
+
+    /// The shortest word that gets a last letter by itself ("airpor" → "airport"). Shorter ones were mostly the first half of a
+    /// word split by the space bar ("tha k" for "thank"), and have several one-letter endings (typing bench, 2026-12-14).
+    static let lastLetterMinimumLength = 5
     /// Words longer than this don't get accent variants offered (they're rarely ambiguous).
     static let accentVariantMaxLength = 8
 
-    // Step 2, only with `frequencies`. Tuned on a typing test bench, with Spanish not allowed to get
-    // worse.
-    /// Each step of how common a guess is (1.15 times as common) is worth this much cost when choosing
-    /// among the guesses: "abot" becomes "about" (frequency 168), not "abbot" (105).
-    public static let frequencyStepCost = 0.2 * log(1.15)
-    /// A guess as common as this costs nothing extra; personal words and contact names count as
-    /// this common at least (as common as "sure" or "gracias").
-    public static let ownWordFrequency = 150.0
-    /// A guess the list doesn't have, or flags as possibly offensive, counts as this common.
-    public static let unlistedFrequency = 20.0
-    /// Deciding whether to apply the best guess: each step rarer than this costs `frequencyStepCost` more,
-    /// so a rare guess needs a closer match. A common one never gets an easier pass than before.
-    public static let rareFrequency = 80.0
-
-    public let source: SpellingSource
-    public var keys: LetterKeys
-    public var lexicon: UserLexicon
-    /// Which language's completions come first when the last few words don't say.
-    public var defaultLanguage: WordLanguage = .spanish
-    /// Step 2: how common words are (the keyboard's word list). Nil keeps the scoring exactly as before.
-    public var frequencies: WordFrequencies?
-    /// Step 2: a guess that only adds a last letter to a word of 5 letters or more ("airpor" → "airport") is
-    /// a slip like any other, and may be applied. Shorter words keep the old rule: on the bench they were
-    /// mostly the first half of a word split by the space bar ("tha k" for "thank" became "that k"), and a
-    /// short word has several one-letter endings. Off, a guess that adds letters at the end is only offered
-    /// (more may be coming).
-    public var fixesLastLetter = false
-    /// The shortest word `fixesLastLetter` adds a letter to. On the bench, all lengths: 19 slips fixed and
-    /// 15 words wrongly changed (13 of them halves of a split word, 3 or 4 letters); 5 letters or more:
-    /// 9 fixed, 1 wrongly changed.
-    static let lastLetterMinimumLength = 5
-    /// Step 2: a guess that only takes away typed accents ("digás" → "digas") is offered, never applied.
-    /// Typing an accent takes a long press, so it was meant: on the bench every such change was wrong,
-    /// most of them vos forms (digás, hagás, vayás, llegués, seás).
-    public var keepsTypedAccents = false
-
-    public init(source: SpellingSource, keys: LetterKeys, lexicon: UserLexicon = UserLexicon()) {
-        self.source = source
+    public init(dictionary: KeyboardDictionary?, keys: LetterKeys, lexicon: UserLexicon = UserLexicon(),
+                level: CorrectionLevel = .standard, nextWords: NextWordTable? = nil) {
+        self.dictionary = dictionary
         self.keys = keys
         self.lexicon = lexicon
+        self.nextWords = nextWords
+        rules = level.rules
+    }
+
+    /// One word the taps could mean, weighed.
+    private struct Reading {
+        var word: WordCandidate
+        /// Higher is likelier, on the scale the typed word is weighed on too.
+        var score: Double
+        /// As it would be typed, with the typed word's capitals.
+        var shown: String
+        /// One of the user's own words that differs from the typed one only by accents: `accented` decides about it, not
+        /// `fix`.
+        var onlyAccents = false
+        /// From the personal dictionary.
+        var isOwn = false
     }
 
     /// - Parameters:
     ///   - textBefore: the text before the word (the word itself not included).
     ///   - autocorrect: the setting, and off when the field asks for no corrections.
     ///   - rejected: words (lowercased) put back after a correction; never corrected again.
-    public func strip(for typed: [TypedLetter], textBefore: String?, autocorrect: Bool,
-                      rejected: Set<String> = []) -> SuggestionStrip {
+    public func strip(for typed: [TypedLetter], textBefore: String?, autocorrect: Bool, rejected: Set<String> = [],
+                      writing: WritingContext = WritingContext()) -> SuggestionStrip {
         let word = typed.map(\.text).joined()
         guard !word.isEmpty else { return .empty }
         let lower = word.lowercased()
-        let language = LanguageGuess.language(of: textBefore, source: source)
-        let isKnown = lexicon.knownWords.contains(lower)
-            || WordLanguage.allCases.contains { source.isWord(word, in: $0) || source.isWord(lower, in: $0) }
-        let mayCorrect = autocorrect && !rejected.contains(lower) && !WordRules.isAllCaps(word)
+        // Part of a hashtag, a name on some app, a link or a number is never touched.
+        let mayCorrect = autocorrect && !rejected.contains(lower) && !WordRules.isAllCaps(word) && !WordRules.isPartOfAName(after: textBefore)
         var correction: String?
-        var others: [String] = []
-
+        /// "dont", "maam": right but for its apostrophe. Whether that's put in or not, it's no other word.
+        let contraction = WordRules.contraction(for: lower)
         if mayCorrect, let replacement = lexicon.replacements[lower] {
             correction = replacement
-        } else if mayCorrect, !lexicon.own.protected.contains(lower), let contraction = WordRules.contraction(for: lower) {
+        } else if mayCorrect, rules.addsMarks, let contraction, !lexicon.own.protected.contains(lower) {
             // Not for a personal word: "yall" in the dictionary stays "yall".
             correction = WordRules.transferCase(from: word, to: contraction)
         }
-
-        let longer = completions(of: word, language: language)
         // Personal words starting with what was typed (build 13).
         let own = ownCompletions(of: word)
-        var twins: [String] = []
-        // A vos command with "nos" whose n was tapped on the edge next to m: the "-mos" word is offered
-        // first, never applied (the command stays as typed). Not after English words.
-        let twin = language == .english ? nil : nosSlipTwin(for: typed, word: word, textBefore: textBefore)
-        if isKnown {
-            if language != .english, source.isWord(word, in: .spanish) || source.isWord(lower, in: .spanish) {
-                twins = accentVariants(of: word)
-            }
-            others = longer.words
-        } else {
-            let guesses = scoredGuesses(for: typed, word: word, language: language)
-            let threshold = longer.startsCommonWord ? Self.partialWordApplyThreshold : Self.applyThreshold
-            if correction == nil, mayCorrect, isEligible(word, textBefore: textBefore),
-               let best = guesses.first, !best.changesCapitals, !best.onlyAccents, best.applyCost <= threshold,
-               !onlyAddsLetters(best.word, to: word),
-               !(keepsTypedAccents && Self.onlyRemovesAccents(best.word, from: word)) {
-                correction = best.word
-            }
-            // Mid-word, the longer words are the likely ones, so they come first in the bar.
-            others = correction == nil && longer.startsCommonWord
-                ? longer.words + guesses.map(\.word)
-                : guesses.map(\.word) + longer.words
+        guard let dictionary else {
+            return SuggestionStrip(typed: word, correction: correction,
+                                   others: Array(own.filter { $0 != word && $0 != correction }.prefix(2)))
         }
+
+        let lean = writing.lean ?? SwipeLean.lean(before: textBefore, table: nextWords) { dictionary.words.languages(of: $0) }
+        let language: WordLanguage? = abs(lean) < SwipeLean.clear ? nil : lean > 0 ? .spanish : .english
+        let bonus = writing.bonus ?? SwipeContextBonus.bonuses(after: NextWordContext.before(textBefore ?? ""), language: language,
+                                                               table: nextWords, learned: nil, day: 0, settings: Self.contextSettings)
+        func score(_ candidate: WordCandidate) -> Double {
+            var common = candidate.commonness
+            if lexicon.knownWords.contains(candidate.text.lowercased()) { common = max(common, Self.ownWordCommonness) }
+            let key = candidate.text.lowercased()
+            var score = common * Self.commonnessWorth - candidate.cost + Double(bonus[key] ?? 0) + Self.habitWorth * Double(writing.habits[key] ?? 0)
+            if !candidate.languages.contains(lean > 0 ? .spanish : .english), lean != 0 {
+                score -= min(Self.mostLanguageCost, Self.languageCost * Double(abs(lean)))
+            }
+            return score
+        }
+
+        let isListed = dictionary.isWord(word)
+        let isOwn = lexicon.knownWords.contains(lower) || writing.uses >= Self.usesThatCount
+        let isLoose = Informal.isStretched(word) || Informal.isLaugh(word)
+        let common = max(dictionary.commonness(of: word), isListed ? 0 : dictionary.commonnessAsForm(word))
+        let proper = isListed ? nil : dictionary.withItsCapitals(word)
+        // A common word is what the user meant: what else it could be isn't worked out.
+        if correction == nil, mayCorrect, contraction == nil, !lexicon.knownWords.contains(lower) {
+            correction = accented(word, common: common, lean: lean, bonus: bonus, textBefore: textBefore, dictionary: dictionary)
+        }
+        let readings = isListed && (common >= Self.everyday && rules.realWords == nil || isOwn) || isLoose
+            ? [] : readings(of: typed, word: word, dictionary: dictionary, score: score)
+        if correction == nil, mayCorrect, !isOwn, contraction == nil {
+            if isLoose {
+                correction = rules.unstretches && !Informal.isLaugh(word) ? unstretched(word, dictionary: dictionary) : nil
+            } else if let right = misspelling(lower, language: language, dictionary: dictionary), looksLikeASlip(word, textBefore: textBefore) {
+                correction = WordRules.transferCase(from: word, to: right)
+            } else if let proper {
+                // A name in small letters is that name: its capital is put in only at the level that puts in all it can.
+                correction = rules.capitalizes && word == lower ? proper : nil
+            } else if isEligible(word, textBefore: textBefore, dictionary: dictionary), !isListed || rules.realWords != nil {
+                let meant = common * Self.commonnessWorth + Double(bonus[lower] ?? 0) + (isListed ? rules.realWords ?? 0 : 0)
+                correction = fix(readings, for: typed, word: word, common: common, meant: meant, lean: lean, isListed: isListed, textBefore: textBefore, dictionary: dictionary)
+            }
+        }
+
+        // The bar. A whole word (the list's, or the user's) is followed by its accent twin, then by longer words; near misses only
+        // if one is likelier by far. Anything else may be a slip or half a word: near misses and longer words are weighed
+        // together.
+        let isWhole = isListed || isOwn || isLoose
+        let meant = common * Self.commonnessWorth
+        let longer = completions(of: word, dictionary: dictionary, bonus: bonus, score: score)
+        let least = max(meant + (isWhole ? 1 : -1.5), (readings.first?.score ?? 0) - 3.5)
+        let near = readings.filter { $0.word.commonness >= Self.offered && $0.score > least }.map { (shown: $0.shown, score: $0.score) }
+        var twins: [String] = []
+        var others: [String]
         // One of the bar's two places is for a personal word, never both: with the starter lists loaded (550
         // words) those words took "sí" off the bar after "si" and "que" after "q". Half-typed, the personal
         // word comes first. After a whole everyday word the accent twin does, or else the likeliest longer
         // word, and the personal word follows.
-        if isKnown {
+        if isWhole {
+            if language != .english, word.count <= Self.accentVariantMaxLength, word.allSatisfy(\.isLetter), dictionary.isWord(word, in: .spanish) {
+                twins = dictionary.accentTwins(of: word).map { WordRules.transferCase(from: word, to: $0) }
+            }
+            others = longer.map(\.shown) + near.map(\.shown)
             let everyday = twins.isEmpty ? Array(others.prefix(1)) : []
             others = twins + everyday + own.prefix(1) + others.dropFirst(everyday.count) + own.dropFirst()
         } else {
+            others = (near + longer).sorted { $0.score != $1.score ? $0.score > $1.score : $0.shown < $1.shown }.map(\.shown)
+            // "daniel": the name with its capital.
+            if let proper, proper != correction { others.insert(proper, at: 0) }
             others = own.prefix(1) + others + own.dropFirst()
         }
-        if let twin { others.insert(twin, at: 0) }
-        // Each word once, and never the typed word itself. "Daniel" for "daniel" is a different
-        // word.
+        // A vos command with "nos" whose n was tapped on the edge next to m: the "-mos" word is offered
+        // first, never applied (the command stays as typed). Not after English words.
+        if language != .english, let twin = nosSlipTwin(for: typed, word: word, textBefore: textBefore, dictionary: dictionary) {
+            others.insert(twin, at: 0)
+        }
+        return SuggestionStrip(typed: word, correction: correction, others: Array(tidied(others, word: word, correction: correction, twins: twins, own: own).prefix(2)))
+    }
+
+    /// Each word once, and never the typed word itself. Beta 53: words that differ only by an accent ("quedo", "quedó") take one
+    /// place, not two; and a near-miss of another word of the user's waits behind the everyday words.
+    private func tidied(_ others: [String], word: String, correction: String?, twins: [String], own: [String]) -> [String] {
         var seen: Set<String> = [word]
-        if let correction { seen.insert(correction) }
-        others = others.filter { seen.insert($0).inserted }
-        // …and a near-miss of another personal word (a guess) waits behind the everyday words too.
+        var letters: Set<String> = []
+        if let correction {
+            seen.insert(correction)
+            letters.insert(Self.fold(correction))
+        }
+        var kept = others.filter { other in
+            guard seen.insert(other).inserted else { return false }
+            // The twin of the word itself and the user's own words are there for what they are.
+            return twins.contains(other) || own.contains(other) ? { letters.insert(Self.fold(other)); return true }() : letters.insert(Self.fold(other)).inserted
+        }
         if !own.isEmpty {
             var ownShown = false
             var behind: [String] = []
-            others = others.filter { other in
+            kept = kept.filter { other in
                 guard lexicon.own.single.contains(other.lowercased()) else { return true }
                 if ownShown { behind.append(other) }
                 defer { ownShown = true }
                 return !ownShown
             } + behind
         }
-        return SuggestionStrip(typed: word, correction: correction, others: Array(others.prefix(2)))
+        return kept
     }
 
-    /// Guesses-based corrections are applied only to words that look like typing slips (see
-    /// `looksLikeASlip`) and aren't a "vos" verb form, whatever language came before: the two get
-    /// mixed ("wait, dejame ver").
-    private func isEligible(_ word: String, textBefore: String?) -> Bool {
-        guard looksLikeASlip(word, textBefore: textBefore) else { return false }
-        return !WordRules.looksLikeVoseo(word) { source.isWord($0, in: .spanish) }
+    // MARK: Accents left out
+
+    /// Beta 54: a word on the list whose accented twin is meant ("me gusta la musica", "te quiero mas", "no se"), or nil. Both
+    /// are words, so it's how common each is and how well each follows the words before that decide, and the twin must be
+    /// likelier by `rules.accentOdds`. (Accents that make a word of no word: `fix`.)
+    private func accented(_ word: String, common: Double, lean: Float, bonus: [String: Float], textBefore: String?, dictionary: KeyboardDictionary) -> String? {
+        guard let least = rules.accentOdds, word.count > 1, word.allSatisfy({ $0.isLetter && !Letters.hasAccent($0) }) else { return nil }
+        let lower = word.lowercased()
+        // English, or a word English has too while it isn't clear which is being written ("mama", "solo"): as typed.
+        if lean <= -SwipeLean.clear || lean <= 0 && dictionary.isWord(word, in: .english) { return nil }
+        // "como estas": what follows "cómo" counts too, as the user may have left that accent out as
+        // well.
+        var asked: [String: Float] = [:]
+        if let before = textBefore?.trimmingCharacters(in: .whitespaces) {
+            let previous = WordRules.trailingWord(in: before)
+            if let asks = Self.questionWords[previous.lowercased()] {
+                asked = SwipeContextBonus.bonuses(after: NextWordContext.before(before.dropLast(previous.count) + asks + " "), language: .spanish,
+                                                  table: nextWords, learned: nil, day: 0, settings: Self.contextSettings)
+            }
+        }
+        func odds(_ text: String, _ commonness: Double) -> Double {
+            let key = text.lowercased()
+            return commonness * Self.commonnessStep + Self.contextOdds * Double(max(bonus[key] ?? 0, asked[key] ?? 0))
+        }
+        let isListed = dictionary.isWord(word)
+        let previous = textBefore.map { WordRules.trailingWord(in: $0.trimmingCharacters(in: .whitespaces)).lowercased() } ?? ""
+        // A name written with its capital in mid-sentence is spelled as the user spells it ("Los Angeles",
+        // "Cristian").
+        if common > 0, lower != "jesus", !looksLikeASlip(word, textBefore: textBefore) { return nil }
+        if let only = Self.accentOnlyAfter[lower], !only.contains(previous) { return nil }
+        if Self.noAccentAfter[lower]?.contains(previous) == true { return nil }
+        // "te deposito", "yo practico", "me rio": a verb, not the noun with its letters.
+        if isListed, word.count >= 3, lower.last == "o" || word.count >= 4 && lower.last == "e", Self.beforeAVerb.contains(previous) { return nil }
+        // "¿que", "¿con quien": a question's word.
+        if let asks = Self.questionWords[lower], Self.startsAQuestion(textBefore) { return WordRules.transferCase(from: word, to: asks) }
+        let asTyped = odds(lower, common)
+        // Not a rare one ("dimero" is a slip of "dinero", not "dímero").
+        var twins = dictionary.accentTwins(of: word).map { (text: $0, common: dictionary.commonness(of: $0)) }.filter { $0.common >= Self.sameLetters }
+            .map { (text: $0.text, odds: odds($0.text, $0.common)) }
+        // "confirmo" and "confirmó", "llegue" and "llegué", "llegaran" and "llegarán": both everyday verbs, and the words before seldom
+        // tell. Only where the accented one is far commoner by itself ("sera": "será").
+        if isListed {
+            twins.removeAll { twin in
+                Self.isAnotherFormOfTheVerb(twin.text, than: lower) && (dictionary.commonness(of: twin.text) - common) * Self.commonnessStep < Self.farCommoner
+            }
+        }
+        var shownAs: [String: String] = [:]
+        // The personal dictionary's spelling, of letters that are no word without the accent. ("mama anda" stays, whatever vos
+        // forms the user has.)
+        if !isListed {
+            let folded = Self.fold(word)
+            for own in lexicon.own.words where own.folded == folded && own.lower != lower && own.text.contains(where: Letters.hasAccent) {
+                let shown = self.shown(own, for: word)
+                // "simon" is slang too, whoever is called Simón.
+                if common > 0, shown.first?.isUppercase == true, word.first?.isLowercase == true { continue }
+                twins.append((text: own.text, odds: odds(own.text, Self.ownWordCommonness)))
+                shownAs[own.text] = shown
+            }
+        }
+        guard let best = twins.max(by: { $0.odds < $1.odds }), best.odds - asTyped >= least else { return nil }
+        if let own = shownAs[best.text] { return own }
+        let shown = WordRules.transferCase(from: word, to: best.text)
+        // A name in small letters gets its capital only at the level that puts capitals in ("jose"), and never in place of a word ("tomas").
+        let addsCapital = shown.first?.isUppercase == true && word.first?.isLowercase == true
+        return addsCapital && (!rules.capitalizes || isListed) ? nil : shown
     }
 
-    /// Three or more letters, nothing but letters, and not capitalised in mid-sentence (probably a name).
+    private static let questionWords: [String: String] = ["que": "qué", "cual": "cuál", "cuales": "cuáles", "quien": "quién", "quienes": "quiénes", "como": "cómo",
+                                                          "cuando": "cuándo", "donde": "dónde", "adonde": "adónde", "cuanto": "cuánto", "cuanta": "cuánta",
+                                                          "cuantos": "cuántos", "cuantas": "cuántas"]
+    /// Words before a verb: what follows is what someone does.
+    private static let beforeAVerb: Set<String> = ["yo", "me", "te", "lo", "le", "les", "nos", "se"]
+    /// "papa" is a potato or the Pope, "bebe" is "drinks": with the accent only after these.
+    private static let accentOnlyAfter: [String: Set<String>] = ["papa": ["mi", "tu", "su", "hola", "gracias"],
+                                                                 "bebe": ["mi", "tu", "su", "un", "el", "al", "del", "ese", "este", "hola"],
+                                                                 "bebes": ["mis", "tus", "sus", "los", "unos", "dos"],
+                                                                 "cristian": []]   // the name, as most write it
+    /// "es seria", "muy sabia": how someone is.
+    private static let noAccentAfter: [String: Set<String>] = {
+        let how: Set<String> = ["es", "era", "eres", "sos", "soy", "esta", "está", "muy", "tan", "más", "mas", "una", "la", "y", "bien", "persona", "mujer", "cosa", "poco"]
+        return ["seria": how, "sabia": how, "rio": ["se", "me", "te"]]
+    }()
+    /// How much commoner (natural log: some 150 times) an accented form must be to be taken for the plain one of the same verb.
+    static let farCommoner = 5.0
+    /// The accent is on the ending: "confirmo", "confirmó"; "compre", "compré"; "notara", "notará"; "llegaras", "llegarás"; "llegaran", "llegarán".
+    private static func isAnotherFormOfTheVerb(_ twin: String, than plain: String) -> Bool {
+        guard plain.count >= 4, accentOnlyAfter[plain] == nil else { return false }
+        let ending = twin.lowercased()
+        return ["ó", "é", "rá", "rás", "rán"].contains { ending.hasSuffix($0) }
+    }
+    /// The text ends with "¿", or "¿" and one short word ("¿con", "¿y de").
+    private static func startsAQuestion(_ textBefore: String?) -> Bool {
+        guard let text = textBefore, let mark = text.lastIndex(of: "¿") else { return false }
+        let words = text[text.index(after: mark)...].lowercased().split(separator: " ")
+        return words.count <= 2 && words.allSatisfy { ["a", "de", "con", "por", "para", "en", "y", "desde", "hasta", "pero"].contains($0) }
+    }
+
+    // MARK: What a word is changed into
+
+    /// The word to put in by itself, or nil: the likeliest reading if it beats what was typed by enough, or two words whose space
+    /// was missed. `meant`: how likely it is that the user meant exactly what the user typed.
+    private func fix(_ readings: [Reading], for typed: [TypedLetter], word: String, common: Double, meant: Double, lean: Float, isListed: Bool,
+                     textBefore: String?, dictionary: KeyboardDictionary) -> String? {
+        // An apostrophe the user typed: only a contraction with a slip in it is changed ("dkdn't"), never whose something is
+        // ("Ken's", "the kids'").
+        if word.contains(where: Letters.isApostrophe) {
+            guard word.last?.isLetter == true, let best = readings.first, WordRules.contractions.values.contains(best.word.text), best.word.cost <= rules.mostCost,
+                  best.score >= meant + rules.gain else { return nil }
+            return best.shown
+        }
+        // The right letters without their accent or apostrophe: that word, whatever else is near ("ois" is "oís", not "is"), or
+        // nothing at the level that leaves accents to the user. ("compas", "uni": as the user writes them oftener than
+        // "compás", "uní" are written, they stay.)
+        let letters = KeyboardDictionary.plain(word)
+        if !isListed, let same = readings.first(where: { KeyboardDictionary.plain($0.shown) == letters && $0.word.commonness >= Self.sameLetters }) {
+            return rules.addsMarks && same.word.commonness > common && !same.onlyAccents && !addsCapitals(same, to: word)
+                && !Self.onlyRemovesAccents(same.shown, from: word) ? same.shown : nil
+        }
+        // A crude word without its accent is that word too: not changed, and not finished for the
+        // user.
+        if !isListed, dictionary.isCrudeButForItsAccent(word) { return nil }
+        var needed = meant + rules.gain - min(rules.mostEase, rules.ease * Double(max(0, word.count - 4))) + (word.count < 4 ? rules.shortGain : 0)
+        // An accent takes a long press: a word with one was typed with care ("llegués" isn't "llegué").
+        if typed.contains(where: { $0.origin == .exact && $0.text.contains(where: Letters.hasAccent) }) { needed += Self.careful }
+        var fix: (text: String, score: Double)?
+        if let best = readings.first, best.score >= needed, best.word.cost <= rules.mostCost,
+           best.word.commonness >= rules.least || lexicon.knownWords.contains(best.word.text.lowercased()),
+           !best.onlyAccents, !addsCapitals(best, to: word), !onlyAddsLetters(best.shown, to: word),
+           !Self.onlyRemovesAccents(best.shown, from: word) {
+            let rival = readings.dropFirst().first { Self.fold($0.shown) != Self.fold(best.shown) }
+            if rival.map({ best.score - $0.score >= rules.margin }) ?? true { fix = (best.shown, best.score) }
+        }
+        if !isListed, let from = rules.splitsFrom, word.count >= from, textBefore?.last.map({ $0.isWhitespace || "¿¡\"“‘'([".contains($0) }) ?? true,
+           let split = split(typed, word: word, lean: lean, dictionary: dictionary), split.score >= needed + rules.splitGain, split.score > (fix?.score ?? -.infinity) {
+            return split.text
+        }
+        return fix?.text
+    }
+
+    /// It would put in a capital that wasn't typed: a name is offered, never forced on the user. One the user has in the personal
+    /// dictionary with its capital is put in ("jehovs" → "Jehová").
+    private func addsCapitals(_ reading: Reading, to word: String) -> Bool {
+        reading.shown != WordRules.transferCase(from: word, to: reading.word.text.lowercased()) && !reading.isOwn
+    }
+
+    /// The table's right word for a common misspelling, if it's of the language being written (in Spanish "recive" is "recibe").
+    private func misspelling(_ lower: String, language: WordLanguage?, dictionary: KeyboardDictionary) -> String? {
+        guard let right = CommonMisspellings.fixes[lower] else { return nil }
+        guard let language, let first = right.split(separator: " ").first else { return right }
+        return dictionary.plainWord(String(first))?.languages.contains(KeyboardDictionary.flag(language)) == true ? right : nil
+    }
+
+    /// A guess that only adds letters at the end is a completion: the user may still be typing, so it's offered, never applied.
+    /// One letter added to a long enough word is a slip.
+    private func onlyAddsLetters(_ guess: String, to word: String) -> Bool {
+        guard guess.lowercased().hasPrefix(word.lowercased()) else { return false }
+        return !(guess.count == word.count + 1 && word.count >= Self.lastLetterMinimumLength)
+    }
+
+    /// The guess only takes away accents (or a tilde) that were typed: "digás" → "digas". Typing an accent takes a long press,
+    /// so it was meant.
+    static func onlyRemovesAccents(_ guess: String, from word: String) -> Bool {
+        let typed = Array(word.lowercased()), fixed = Array(guess.lowercased())
+        guard typed.count == fixed.count, typed != fixed else { return false }
+        return zip(typed, fixed).allSatisfy { t, g in t == g || (Letters.base(t) == Letters.base(g) && !Letters.hasAccent(g)) }
+    }
+
+    /// "holaaa" → "hola": the commonest word it is with each stretched letter once or twice.
+    private func unstretched(_ word: String, dictionary: KeyboardDictionary) -> String? {
+        Informal.unstretched(word).compactMap { dictionary.plainWord($0) }.filter { $0.commonness >= Self.everyday }
+            .max { $0.commonness < $1.commonness }.map { WordRules.transferCase(from: word, to: $0.text) }
+    }
+
+    /// Two everyday words whose space was missed ("holacomo") or hit a letter just above the space bar ("holabcomo"), the
+    /// likeliest pair, weighed as one reading: both must be as common as a pair of words has to be to beat one.
+    private func split(_ typed: [TypedLetter], word: String, lean: Float, dictionary: KeyboardDictionary) -> (text: String, score: Double)? {
+        let n = typed.count, characters = Array(word)
+        guard characters.count == n, word.allSatisfy(\.isLetter) else { return nil }
+        var best: (text: String, score: Double)?
+        func consider(_ left: String, _ right: String, cost: Double) {
+            // Two letters are a word of their own only if everyone writes it ("tocaras" isn't "tocar as").
+            guard left.count > 2 || Self.twoLetters.contains(left.lowercased()), right.count > 2 || Self.twoLetters.contains(right.lowercased()) else { return }
+            if right.lowercased() == "in", dictionary.plainWord(left + "ing") != nil { return }   // "textin", "prayin"
+            guard let a = dictionary.plainWord(left, everyday: true), let b = dictionary.plainWord(right, everyday: true),
+                  min(a.commonness, b.commonness) >= rules.splitLeast,
+                  !a.languages.intersection(b.languages).isDisjoint(with: [.english, .spanish]) else { return }
+            var score = (a.commonness + b.commonness - 245) * Self.commonnessWorth - cost
+            let together = a.languages.intersection(b.languages)
+            if lean != 0, !together.contains(lean > 0 ? .spanish : .english) { score -= min(Self.mostLanguageCost, Self.languageCost * Double(abs(lean))) }
+            score += follows(b.text, after: a.text, in: together)
+            // A lone letter at either end is oftener one tap too many.
+            if left.count == 1 || right.count == 1 { score -= Self.loneLetterCost }
+            guard score > best?.score ?? -.infinity else { return }
+            best = (WordRules.transferCase(from: left, to: a.text) + " " + b.text, score)
+        }
+        for place in 1..<n {
+            let left = String(characters[..<place])
+            consider(left, String(characters[place...]), cost: TouchAlignment.missedSpace)
+            // The letter may have been the space: not when it ends a word itself ("Tomwants" is "Tom wants", not "To wants").
+            if place < n - 1, let cost = TouchAlignment.spaceCost(of: typed[place], keys: keys),
+               dictionary.plainWord(left + String(characters[place])).map({ $0.commonness < rules.splitLeast }) ?? true {
+                consider(left, String(characters[(place + 1)...]), cost: cost)
+            }
+        }
+        return best
+    }
+
+    /// How much likelier `word` is right after `previous` than anywhere, in touch cost (0: the starter file doesn't say).
+    private func follows(_ word: String, after previous: String, in languages: SwipeLanguages) -> Double {
+        guard let nextWords else { return 0 }
+        let key = word.lowercased()
+        return WordLanguage.allCases.filter { languages.contains(KeyboardDictionary.flag($0)) }.compactMap { language -> Double? in
+            guard let there = nextWords.followers(of: previous.lowercased(), in: language).first(where: { $0.key == key }),
+                  let anywhere = nextWords.known(key, in: language)?.probability, anywhere > 0, there.probability > anywhere else { return nil }
+            return min(Double(Self.contextSettings.mostBonus), Double(Self.contextSettings.weight * log2(there.probability / anywhere)))
+        }.max() ?? 0
+    }
+
+    /// Guesses are put in only for words that look like typing slips (see `looksLikeASlip`) and aren't a "vos" verb form,
+    /// whatever language came before: the user mixes them ("wait, dejame ver").
+    private func isEligible(_ word: String, textBefore: String?, dictionary: KeyboardDictionary) -> Bool {
+        guard word.count >= rules.shortest, looksLikeASlip(word, textBefore: textBefore) else { return false }
+        return !WordRules.looksLikeVoseo(word) { dictionary.isWord($0, in: .spanish) }
+    }
+
+    /// Nothing but letters (and an apostrophe: "dkdn't"), and not capitalised in mid-sentence (probably a name).
     private func looksLikeASlip(_ word: String, textBefore: String?) -> Bool {
-        guard word.count >= 3, word.allSatisfy(\.isLetter) else { return false }
+        guard word.count >= 2, word.allSatisfy(Letters.isWordCharacter), word.first?.isLetter == true else { return false }
         if let first = word.first, first.isUppercase,
            !AutoCapitalization.shouldCapitalize(before: textBefore, mode: .sentences) {
             return false
@@ -561,9 +880,9 @@ public struct Autocorrector {
 
     /// "avisanos" or "avisamos"? Only the finger can hint (`WordRules.nosTwin`): an n tapped on its edge
     /// next to m may have been a slip, so the "-mos" word is offered; anywhere else on n, it isn't.
-    private func nosSlipTwin(for typed: [TypedLetter], word: String, textBefore: String?) -> String? {
+    private func nosSlipTwin(for typed: [TypedLetter], word: String, textBefore: String?, dictionary: KeyboardDictionary) -> String? {
         guard typed.count == word.count, typed.count >= 3, looksLikeASlip(word, textBefore: textBefore),
-              let twin = WordRules.nosTwin(of: word, isSpanishWord: { source.isWord($0, in: .spanish) }),
+              let twin = WordRules.nosTwin(of: word, isSpanishWord: { dictionary.isWord($0, in: .spanish) }),
               case .touch(let point) = typed[typed.count - 3].origin,
               let n = keys.centre(of: "n"), let m = keys.centre(of: "m") else { return nil }
         let dx = m.x - n.x, dy = m.y - n.y
@@ -571,38 +890,7 @@ public struct Autocorrector {
         return along >= Self.nosSlipEdge ? twin : nil
     }
 
-    /// A guess that only adds letters at the end is a completion: more may be coming, so it's offered,
-    /// never applied. With `fixesLastLetter`, one letter added to a long enough word is a slip.
-    private func onlyAddsLetters(_ guess: String, to word: String) -> Bool {
-        guard guess.lowercased().hasPrefix(word.lowercased()) else { return false }
-        return !(fixesLastLetter && guess.count == word.count + 1 && word.count >= Self.lastLetterMinimumLength)
-    }
-
-    /// The guess only takes away accents (or a tilde) that were typed: "digás" → "digas".
-    static func onlyRemovesAccents(_ guess: String, from word: String) -> Bool {
-        let typed = Array(word.lowercased()), fixed = Array(guess.lowercased())
-        guard typed.count == fixed.count, typed != fixed else { return false }
-        return zip(typed, fixed).allSatisfy { t, g in t == g || (Letters.base(t) == Letters.base(g) && !Letters.hasAccent(g)) }
-    }
-
-    /// The guess differs from what was typed by apostrophes only ("hed" → "he'd", "im" → "I'm"): every
-    /// letter of it was typed, so how common it is may help it but never counts against it.
-    static func differsOnlyByApostrophes(_ guess: String, from word: String) -> Bool {
-        let guess = guess.lowercased(), word = word.lowercased()
-        return guess != word && guess.filter { !Letters.isApostrophe($0) } == word.filter { !Letters.isApostrophe($0) }
-    }
-
-    private struct ScoredGuess {
-        let word: String
-        /// What the guesses are sorted by.
-        let cost: Double
-        /// What deciding to apply it goes by: the same, except for a rare word with `frequencies`.
-        var applyCost: Double
-        let changesCapitals: Bool
-        /// A personal word that differs from the typed one only by accents: offered, never applied
-        /// (accents are often left out on purpose).
-        var onlyAccents = false
-    }
+    // MARK: What else it could be
 
     /// Own words this much longer or shorter than the typed word are still scored as near-misses, and
     /// at most this many of the typed word's letters may be missing from one (and of its letters from the
@@ -628,70 +916,34 @@ public struct Autocorrector {
     /// book, "hechos" the facts; or "Cipote" saved from a sentence start) follows a lowercase typed word:
     /// no capital was typed, so none is put in. A name that only exists capitalised ("Jehová") keeps it.
     private func shown(_ own: OwnWords.Word, for word: String) -> String {
-        if own.onlyFirstCapital, word.first?.isLowercase == true, everyday.isWord(own.lower, source: source) {
+        if own.onlyFirstCapital, word.first?.isLowercase == true, dictionary?.isWord(own.lower) == true {
             return own.lower
         }
         return WordRules.transferCase(from: word, to: own.text)
     }
-
-    /// Whether a word is in Apple's dictionaries in lowercase, asked once per word (the answer is kept).
-    private final class EverydayWords: @unchecked Sendable {
-        private var answers: [String: Bool] = [:]
-        private let lock = NSLock()
-
-        func isWord(_ lower: String, source: SpellingSource) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if let known = answers[lower] { return known }
-            let answer = WordLanguage.allCases.contains { source.isWord(lower, in: $0) }
-            answers[lower] = answer
-            return answer
-        }
-    }
-
-    private let everyday = EverydayWords()
 
     /// For comparing typed letters with a word: no capitals, no accents.
     static func fold(_ word: String) -> String {
         String(word.map(Letters.base))
     }
 
-    /// Apple's guesses in both languages, scored by the taps and sorted, best first. Words with spaces
-    /// ("a saber") or added hyphens are left out: they're rarely what a slip meant.
-    private func scoredGuesses(for typed: [TypedLetter], word: String, language: WordLanguage?) -> [ScoredGuess] {
+    /// The words these taps could mean, weighed and sorted, likeliest first: the dictionary's and the
+    /// user's own.
+    private func readings(of typed: [TypedLetter], word: String, dictionary: KeyboardDictionary, score: (WordCandidate) -> Double) -> [Reading] {
         let lower = word.lowercased()
-        let literal = TouchAlignment.literalCost(typed, keys: keys)
-        var best: [String: ScoredGuess] = [:]
-        for guessLanguage in WordLanguage.allCases {
-            for (rank, guess) in source.guesses(for: lower, in: guessLanguage).enumerated() {
-                guard !guess.contains(" "), word.contains("-") || !guess.contains("-") else { continue }
-                var cost = TouchAlignment.cost(of: guess, typed: typed, keys: keys) - literal
-                    + Double(rank) * Self.rankCost
-                if let language, guessLanguage != language { cost += Self.otherLanguageCost }
-                var applyCost = cost
-                // Step 2: how common the guess is. Personal words and contact names count as common
-                // ones.
-                if let frequencies {
-                    var frequency = frequencies.frequency(of: guess).map(Double.init) ?? Self.unlistedFrequency
-                    if lexicon.knownWords.contains(guess.lowercased()) { frequency = max(frequency, Self.ownWordFrequency) }
-                    let step = (Self.ownWordFrequency - frequency) * Self.frequencyStepCost
-                    if Self.differsOnlyByApostrophes(guess, from: word) {
-                        cost += min(0, step)
-                    } else {
-                        cost += step
-                        applyCost += max(0, (Self.rareFrequency - frequency) * Self.frequencyStepCost)
-                    }
-                }
-                let shown = WordRules.transferCase(from: word, to: guess)
-                let scored = ScoredGuess(word: shown, cost: cost, applyCost: applyCost,
-                                         changesCapitals: shown != WordRules.transferCase(from: word, to: guess.lowercased()))
-                if let existing = best[shown.lowercased()], existing.cost <= cost { continue }
-                best[shown.lowercased()] = scored
-            }
+        var best: [String: Reading] = [:]
+        for candidate in dictionary.candidates(for: typed, keys: keys)
+        where candidate.text.lowercased() != lower && (word.contains("-") || !candidate.text.contains("-")) {
+            let shown = WordRules.transferCase(from: word, to: candidate.text)
+            let reading = Reading(word: candidate, score: score(candidate), shown: shown)
+            if let other = best[shown.lowercased()], other.score >= reading.score { continue }
+            best[shown.lowercased()] = reading
         }
-        // Personal words, scored the same way by the taps (no rank or language cost). Only the ones within
-        // two slips of what was typed, judged by length and letters first: scoring every word of a
-        // 5,000-word dictionary took 15 ms a keystroke on average and up to 84.
+        // The user's own words, weighed the same way by the taps (whatever the language: they're the
+        // user's). Only the ones within two slips of what was typed, judged by length and letters first:
+        // scoring every word of a 5,000-word dictionary took 15 ms a keystroke on average and up to 84
+        // (review, 2026-12-07).
+        let literal = TouchAlignment.literalCost(typed, keys: keys)
         let folded = Self.fold(word)
         let letters = OwnWords.letterBits(folded)
         let count = word.count
@@ -700,49 +952,32 @@ public struct Autocorrector {
             && (letters & ~own.letters).nonzeroBitCount <= Self.ownGuessLetterSlack
             && (own.letters & ~letters).nonzeroBitCount <= Self.ownGuessLetterSlack
             && own.lower != lower && !own.hasHyphen {
-            // A word Apple guessed too keeps Apple's score and rules.
-            if best[own.lower] != nil { continue }
-            let cost = TouchAlignment.cost(of: own.text, typed: typed, keys: keys) - literal
-            let shown = shown(own, for: word)
-            var scored = ScoredGuess(word: shown, cost: cost, applyCost: cost,
-                                     changesCapitals: shown != WordRules.transferCase(from: word, to: own.lower)
-                                         && own.text.first?.isUppercase != true)
-            scored.onlyAccents = own.folded == folded
-            best[own.lower] = scored
+            let candidate = WordCandidate(text: own.text, languages: [.english, .spanish], commonness: Self.ownWordCommonness,
+                                          cost: TouchAlignment.cost(of: own.text, typed: typed, keys: keys) - literal)
+            let reading = Reading(word: candidate, score: score(candidate) + Self.ownSpelling, shown: shown(own, for: word), onlyAccents: own.folded == folded, isOwn: true)
+            if let other = best[own.lower], other.score >= reading.score { continue }
+            best[own.lower] = reading
         }
-        return best.values.sorted { $0.cost != $1.cost ? $0.cost < $1.cost : $0.word < $1.word }
+        return best.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.shown < $1.shown }
     }
 
-    /// For a real Spanish word with an accented twin ("como"/"cómo", "esta"/"está"), the twin, to tap.
-    /// Not offered when the last few words were English.
-    private func accentVariants(of word: String) -> [String] {
-        guard word.count <= Self.accentVariantMaxLength, word.allSatisfy(\.isLetter) else { return [] }
-        let base = word.map(Letters.base)
-        return source.guesses(for: word.lowercased(), in: .spanish)
-            .filter { $0.count == word.count && $0.map(Letters.base) == base && $0.lowercased() != word.lowercased() }
-            .map { WordRules.transferCase(from: word, to: $0) }
-    }
-
-    /// Longer words starting with what was typed, the last few words' language first, with the typed
-    /// word's capitals; and whether the likeliest ordinary (lowercase) one is a common word, which means
-    /// the typed word may be one still being typed. Names don't count: "teh" starting "Tehran" says
-    /// nothing. Apple lists completions likeliest first, so a word among the first few for its own
-    /// first two letters ("gracias" for "gr") is a common one; "thwart" for "th" isn't.
-    private func completions(of word: String, language: WordLanguage?) -> (words: [String], startsCommonWord: Bool) {
-        guard word.allSatisfy(Letters.isWordCharacter) else { return ([], false) }
-        let first = language ?? defaultLanguage
-        let order: [WordLanguage] = first == .spanish ? [.spanish, .english] : [.english, .spanish]
-        let lists = order.map { language in
-            source.completions(for: word.lowercased(), in: language).filter { $0.count > word.count }
+    /// Longer words starting with what was typed, weighed for the language and the words before, with the typed word's capitals.
+    private func completions(of word: String, dictionary: KeyboardDictionary, bonus: [String: Float],
+                             score: (WordCandidate) -> Double) -> [(shown: String, score: Double)] {
+        guard word.allSatisfy(Letters.isWordCharacter) else { return [] }
+        var found = WordLanguage.allCases.flatMap { dictionary.completions(of: word, in: $0, limit: 5) }
+        // What usually follows the words before, if it starts so ("buenas n": "noches").
+        let start = KeyboardDictionary.plain(word)
+        for key in bonus.keys where key.count > word.count && KeyboardDictionary.plain(key).starts(with: start) {
+            let common = dictionary.commonness(of: key)
+            if common > 0, !found.contains(where: { $0.text.lowercased() == key }) {
+                found.append(WordCandidate(text: key, languages: dictionary.words.languages(of: key) ?? [], commonness: common, cost: 0))
+            }
         }
-        var merged: [String] = []
-        for index in 0..<(lists.map(\.count).max() ?? 0) {
-            for list in lists where index < list.count { merged.append(list[index]) }
-        }
-        let startsCommonWord = zip(order, lists).contains { language, list in
-            guard let likeliest = list.first(where: { $0.first?.isLowercase == true }) else { return false }
-            return source.completions(for: String(likeliest.prefix(2)).lowercased(), in: language).contains(likeliest)
-        }
-        return (merged.map { WordRules.transferCase(from: word, to: $0) }, startsCommonWord)
+        var seen: Set<String> = []
+        return found.map { candidate in
+            (shown: WordRules.transferCase(from: word, to: candidate.text),
+             score: score(candidate) - Self.unfinished - Self.eachLetterToCome * Double(max(0, candidate.text.count - word.count)))
+        }.sorted { $0.score != $1.score ? $0.score > $1.score : $0.shown < $1.shown }.filter { seen.insert($0.shown).inserted }
     }
 }

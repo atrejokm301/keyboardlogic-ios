@@ -3,8 +3,9 @@ import Foundation
 // Beta 14: pastel tints for the keys and the background, still see-through, on Frost, Glass and None. Blue,
 // green and lilac are the cool side of the wheel; rose and butter yellow the warm one.
 
-/// A pastel laid over the keys and the background, on any Background (Frost, Glass or None). None keeps
-/// Apple's greys, exactly as before. Saved under `SettingsStore.Key.keyTint`.
+/// A pastel for the keys, on Background None. None keeps Apple's greys, exactly as before. Saved under
+/// `SettingsStore.Key.keyTint`. Beta 48: on the keys only (it also lay behind them, a box inside iOS's grey), and
+/// stronger there, so the colour still shows.
 public enum KeyboardTint: String, CaseIterable, Sendable {
     case none, blue, green, lilac, rose, butter
 
@@ -26,8 +27,7 @@ public enum KeyboardTint: String, CaseIterable, Sendable {
         }
     }
 
-    /// The pastel itself (0...1 each), full strength: the keyboard lays it on at a low alpha, so the
-    /// background still shows through. Nil for none.
+    /// The pastel itself (0...1 each), full strength: `KeyboardLook.key` says how much of it a key takes. Nil for none.
     public var pastel: (red: Double, green: Double, blue: Double)? {
         switch self {
         case .none: return nil

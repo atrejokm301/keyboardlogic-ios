@@ -148,12 +148,15 @@ for op in $(grep -E '^(aten|dim_order_ops|quantized_decomposed)::[a-z0-9_]+$' "$
 done
 rm -rf "$scan"
 (( ops > 0 )) || { echo "ERROR: no operators read from Keyboard/futo-swipe.pte"; exit 1; }
-for file in futo-swipe.pte swipe-trie.bin swipe-words.bin next-words.bin futo-swipe-LICENSE.txt; do
+for file in futo-swipe.pte swipe-trie.bin swipe-words.bin next-words.bin futo-swipe-LICENSE.txt key-sounds.bin; do
   cmp -s "$APPEX/$file" "Keyboard/$file" || { echo "ERROR: $file in the keyboard isn't Keyboard/$file"; exit 1; }
+done
+for emblem in Keyboard/space-*.png; do   # beta 49 (there by name only: Xcode packs pictures again)
+  [[ -s "$APPEX/$(basename "$emblem")" ]] || { echo "ERROR: $(basename "$emblem") isn't in the keyboard"; exit 1; }
 done
 cmp -s "$APP/futo-swipe-LICENSE.txt" Keyboard/futo-swipe-LICENSE.txt || { echo "ERROR: the app lacks FUTO's licence"; exit 1; }
 echo "    linked: the 4 libraries with -all_load; XNNPACK backend registered; all $ops operators the model calls outside it registered"
-echo "    in the keyboard: futo-swipe.pte, swipe-trie.bin, swipe-words.bin, next-words.bin and the licence (the app has it too)"
+echo "    in the keyboard: futo-swipe.pte, swipe-trie.bin, swipe-words.bin, next-words.bin, key-sounds.bin and the licence (the app has it too)"
 
 blocked='[[:space:],{]z[0-9]{1,2}\.[bhsdq]|[[:space:],{]p[0-9]{1,2}(/[zm]|\.[bhsdq])|[[:space:]]smstart|[[:space:]]smstop|[[:space:],{]za[0-9]?[hv]?(\.|\[)'
 # Our own code, where full LTO compiled it (every link input is bitcode, checked above): no SVE/SME at all.

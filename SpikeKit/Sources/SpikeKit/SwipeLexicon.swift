@@ -387,6 +387,25 @@ public final class SwipeLexicon: @unchecked Sendable {
         }
     }
 
+    /// Whether the list has `word` or the same letters with other accents ("telefono": "teléfono"). Beta 50.
+    public func hasSpelling(of word: String) -> Bool {
+        guard let path = keys.path(for: word) else { return false }
+        let letters = word.lowercased().map(Letters.base)
+        return data.withUnsafeBytes { raw -> Bool in
+            func word32(_ at: Int) -> Int { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
+            let bucket = Int(path[0]) * keyCount + Int(path[path.count - 1])
+            for group in word32(bucketStart + bucket * 4)..<word32(bucketStart + bucket * 4 + 4) {
+                let from = word32(groupKeyOffset + group * 4), to = word32(groupKeyOffset + group * 4 + 4)
+                guard to - from == path.count, (0..<path.count).allSatisfy({ raw[keyBlob + from + $0] == path[$0] }) else { continue }
+                // One group per path.
+                return (word32(groupFirstWord + group * 4)..<word32(groupFirstWord + group * 4 + 4)).contains {
+                    text(of: $0, in: raw).lowercased().map(Letters.base) == letters
+                }
+            }
+            return false
+        }
+    }
+
     /// How common a word is (0–255, as `SwipeWord.frequency`), whatever its capitals: its commonest entry.
     /// Nil if it isn't here (or can't be swiped), and nil if any of its entries is flagged as possibly
     /// offensive, so the corrector never favours one (autocorrect step 2, 2026-12-14). Read from the mapped
@@ -420,6 +439,3 @@ public final class SwipeLexicon: @unchecked Sendable {
         return String(decoding: UnsafeRawBufferPointer(rebasing: raw[(textBlob + from)..<(textBlob + to)]), as: UTF8.self)
     }
 }
-
-/// The swipe word list doubles as autocorrect's sense of how common words are (step 2, 2026-12-14).
-extension SwipeLexicon: WordFrequencies {}

@@ -1,11 +1,16 @@
 import Foundation
 
-/// What's behind the keys:
-/// - `none`: iOS's own keyboard tray shows straight through (with `KeyboardLook.touchFill`'s invisible 2% backing so
-///   taps in the gaps between keys still arrive), or a full-edge rounded pastel wash when a `KeyboardTint` is picked.
-/// - `rgb` (Beta 29–30): the same edge-to-edge iOS tray as untinted `none` in both Light and Dark mode, with RGB
-///   light (`KeyboardLights`), solid near-black keys in Dark Mode (Beta 28's `Dark`), and solid white keys in Light Mode.
-/// - `black` (Beta 17): pitch-black panel with RGB light (`KeyboardLights`) and near-black keys in every mode.
+/// How the keys look. What's behind them is iOS's own keyboard panel, on every one of these:
+/// - `none`: Apple's keys, or pastel ones when a `KeyboardTint` is picked.
+/// - `rgb` (Beta 29–30): RGB light (`KeyboardLights`) on solid keys, white in Light Mode, near black in Dark Mode.
+/// - `black` (Beta 17): the same light on near-black keys in both modes. (In Dark Mode the two look alike.)
+///
+/// Beta 48: nothing is ever painted behind the keys. A keyboard may only draw in a rectangle that is smaller than iOS's
+/// panel (on the folded Duo 5 pt short at the top, 7 at each side, 32 at the bottom), and iOS cuts off whatever goes past
+/// it, a second window too. So any panel, wash or light behind the keys is a box with iOS's grey round it. Until beta 47
+/// Black had a black panel and the tints a pastel wash. (`KeyboardLook.touchFill`, too faint to see, stays under it all, so
+/// that taps in the gaps between the keys arrive.)
+///
 /// Frost and Glass were retired in Beta 29; saved picks of either fall back to `none`, and Beta 28's `"dark"` maps to `rgb`.
 public enum KeyboardBackdrop: String, CaseIterable, Sendable {
     case none, rgb, black

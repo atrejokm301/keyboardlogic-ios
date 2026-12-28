@@ -17,15 +17,17 @@ final class SettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    /// The keys must stay exactly the ones builds 1–37 saved under, or saved settings are lost on the
-    /// update (plus beta 7's clean-up switch, beta 13's trail look, beta 14's tint, beta 17's lights and
-    /// beta 21's swipe reader, beta 22's dictation look and beta 35's swipe-through share, new).
+    /// The keys must stay exactly the ones builds 1–37 saved under, or the user's settings are lost on the update (plus
+    /// beta 7's clean-up switch, beta 13's trail look, beta 14's tint, beta 17's lights and beta 21's swipe reader, beta
+    /// 22's dictation look, beta 35's swipe-through share and beta 45's key sound, its loudness and the volume it follows,
+    /// beta 49's space bar emblem, beta 51's hold time and beta 53's autocorrect level, new).
     func test_keys_areTheOnesTheKeyboardAlwaysUsed() {
         XCTAssertEqual(SettingsStore.keys, ["typingKeySize", "typingBackdrop", "autocorrectEnabled", "swipeTypingEnabled",
                                             "swipeTrailShape", "deleteSlideLook", "swipeTrailOpacity", "splitKeys",
                                             "nextWordsEnabled", "learningEnabled", "hapticSettings", "keyTiming",
                                             "dictationEngine", "dictationLanguages", "elevenLabsCleanup", "swipeTrailLook", "keyboardTint", "keyboardLights",
-                                            "swipeEngine", "dictationLook", "swipeEffort"])
+                                            "swipeEngine", "dictationLook", "swipeEffort", "swipeTwoThumbs", "keySound", "keySoundLevel", "keySoundWayTest",
+                                            "spaceEmblem", "holdMilliseconds", "autocorrectLevel"])
         XCTAssertEqual(Set(SettingsStore.keys).count, SettingsStore.keys.count)
     }
 
@@ -49,7 +51,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(HapticSettings.load(from: shared), haptics, "the haptics blob arrives whole")
         XCTAssertEqual(DictationChoice.load(from: shared), .auto)
         XCTAssertEqual(local.integer(forKey: SettingsStore.Key.keySize), 4, "the keyboard's own copy follows")
-        XCTAssertTrue(store.openNote.contains("copied 3 of 21"), store.openNote)
+        XCTAssertTrue(store.openNote.contains("copied 3 of 28"), store.openNote)
     }
 
     func test_laterOpen_theAppsChangesWin() {
@@ -194,7 +196,7 @@ final class SettingsStoreTests: XCTestCase {
     func test_nothingSaved_staysAtTheDefaults() {
         let local = defaults(), shared = defaults()
         let store = SettingsStore(local: local, shared: shared)
-        XCTAssertTrue(store.openNote.contains("copied 0 of 21"), store.openNote)
+        XCTAssertTrue(store.openNote.contains("copied 0 of 28"), store.openNote)
         XCTAssertEqual(DictationChoice.load(from: store.defaults), .elevenLabs)
         XCTAssertEqual(DictationLanguages.load(from: store.defaults), .both)
         XCTAssertEqual(HapticSettings.load(from: store.defaults), HapticSettings())

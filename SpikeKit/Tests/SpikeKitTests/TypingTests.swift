@@ -31,9 +31,9 @@ final class KeyboardLayoutTests: XCTestCase {
         let keys = layout().keys
         XCTAssertEqual((0..<4).map { row in keys.filter { $0.row == row }.count }, [10, 9, 9, 4])
         XCTAssertEqual(keys.filter { $0.row == 2 }.map(\.id), ["shift", "z", "x", "c", "v", "b", "n", "m", "delete"])
-        XCTAssertEqual(keys.filter { $0.row == 3 }.map(\.id), ["page-numbers", "emoji", "space", "return"])
+        XCTAssertEqual(keys.filter { $0.row == 3 }.map(\.id), ["page-numbers", "hide", "space", "return"])
         XCTAssertEqual(layout(globe: true).keys.filter { $0.row == 3 }.map(\.id),
-                       ["page-numbers", "globe", "emoji", "space", "return"])
+                       ["page-numbers", "globe", "hide", "space", "return"])
     }
 
     func test_numbersAndSymbols_haveTheirRows() {
@@ -81,8 +81,9 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertLessThan(sideways.totalHeight, KeyboardMetrics.forSize(.one, width: 900, compactHeight: false).totalHeight)
     }
 
-    /// Measured from screenshots of Apple's keyboard on an iPhone 17 Pro Max (440 pt wide), to within
-    /// 0.6 pt (two screen pixels). The bottom row too (build 11).
+    /// Measured from screenshots of Apple's keyboard on an iPhone 17 Pro Max (440 pt wide), to within 0.6 pt (two
+    /// screen pixels). The bottom row too (build 11), up to where the space bar begins: since beta 47 its end
+    /// (Apple's: 325.3) and return's beginning (331.3) are ours.
     func test_letters_matchApplesMeasurements() throws {
         let layout = layout()
         func frame(_ id: String) throws -> CGRect { try XCTUnwrap(layout.key(id: id)).frame }
@@ -99,32 +100,36 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(try frame("delete").minX, 383.3, accuracy: 0.6)
         XCTAssertEqual(try frame("page-numbers").minX, 6.7, accuracy: 0.6)
         XCTAssertEqual(try frame("page-numbers").width, 48.0, accuracy: 0.6)
-        XCTAssertEqual(try frame("emoji").minX, 60.7, accuracy: 0.6)
-        XCTAssertEqual(try frame("emoji").width, 48.0, accuracy: 0.6)
+        XCTAssertEqual(try frame("hide").minX, 60.7, accuracy: 0.6)
+        XCTAssertEqual(try frame("hide").width, 48.0, accuracy: 0.6)
         XCTAssertEqual(try frame("space").minX, 114.7, accuracy: 0.6)
-        XCTAssertEqual(try frame("space").maxX, 325.3, accuracy: 0.6)
-        XCTAssertEqual(try frame("return").minX, 331.3, accuracy: 0.6)
         XCTAssertEqual(try frame("return").maxX, 433.7, accuracy: 0.6)
         XCTAssertEqual(try frame("space").minY, try frame("z").minY + 56, accuracy: 0.001)
     }
 
-    /// Apple's bottom row, on every page, width, key size and with or without a globe: the space bar from
-    /// the left edge of x to the right edge of n (from c with a globe), return from the left edge of m to
-    /// the side, and the keys on the left equally wide in the rest.
-    func test_bottomRow_followsApplesRule() throws {
+    /// The bottom row, on every page, width, key size and with or without a globe: 123 and the hide key equally wide where
+    /// Apple's are, the space bar from the left edge of x (c with a globe) to the right edge of m, and a small return in
+    /// what's left (since beta 47; Apple's space bar ends at n and return begins at m).
+    func test_bottomRow_longSpaceBar_smallReturn() throws {
         for layout in allLayouts() {
             let m = layout.metrics
             let context = "\(layout.page) at width \(m.width), \(m.keyHeight)-pt keys, globe \(layout.showsGlobe)"
             let row3 = layout.keys.filter { $0.row == 3 }
             let space = try XCTUnwrap(layout.key(id: "space"), context)
             let returnKey = try XCTUnwrap(layout.key(id: "return"), context)
-            XCTAssertEqual(row3.map(\.id).suffix(3), ["emoji", "space", "return"], context)
+            let delete = try XCTUnwrap(layout.key(id: "delete"), context)
+            XCTAssertEqual(row3.map(\.id).suffix(3), ["hide", "space", "return"], context)
             XCTAssertEqual(row3.first?.kind, .page(layout.page == .letters ? .numbers : .letters), context)
             XCTAssertEqual(space.frame.minX, m.sideInset + (layout.showsGlobe ? 3.5 : 2.5) * m.pitch,
                            accuracy: 0.001, context)
-            XCTAssertEqual(space.frame.maxX, m.width - m.sideInset - 2.5 * m.pitch, accuracy: 0.001, context)
+            XCTAssertEqual(space.frame.maxX, m.width - m.sideInset - 1.5 * m.pitch, accuracy: 0.001, context)
+            // As long as the six letters over it (x to m), or five with a globe.
+            XCTAssertEqual(space.frame.width, (layout.showsGlobe ? 5 : 6) * m.pitch - m.keyGap, accuracy: 0.001, context)
             XCTAssertEqual(returnKey.frame.minX, space.frame.maxX + m.keyGap, accuracy: 0.001, context)
             XCTAssertEqual(returnKey.frame.maxX, m.width - m.sideInset, accuracy: 0.001, context)
+            // Still a key and a half: never narrower than delete over it, and well under Apple's.
+            XCTAssertGreaterThan(returnKey.frame.width, delete.frame.width, context)
+            XCTAssertLessThan(returnKey.frame.width, 0.6 * (2.5 * m.pitch - m.keyGap), context)
             let left = Array(row3.prefix(while: { $0.id != "space" }))
             XCTAssertEqual(left.count, layout.showsGlobe ? 3 : 2, context)
             XCTAssertEqual(try XCTUnwrap(left.first).frame.minX, m.sideInset, accuracy: 0.001, context)
@@ -133,18 +138,73 @@ final class KeyboardLayoutTests: XCTestCase {
                 XCTAssertEqual(b.frame.minX, a.frame.maxX + m.keyGap, accuracy: 0.001, context)
                 XCTAssertEqual(b.frame.width, a.frame.width, accuracy: 0.001, context)
             }
-            if !layout.showsGlobe {
-                // The two keys on the left together are as wide as return: the space bar is centred.
-                XCTAssertEqual(space.frame.midX, m.width / 2, accuracy: 0.001, context)
-            }
             if layout.page == .letters {
                 let first = try XCTUnwrap(layout.key(id: layout.showsGlobe ? "c" : "x"), context)
                 XCTAssertEqual(space.frame.minX, first.frame.minX, accuracy: 0.001, context)
-                XCTAssertEqual(space.frame.maxX, try XCTUnwrap(layout.key(id: "n")).frame.maxX, accuracy: 0.001, context)
-                XCTAssertEqual(returnKey.frame.minX, try XCTUnwrap(layout.key(id: "m")).frame.minX, accuracy: 0.001, context)
+                XCTAssertEqual(space.frame.maxX, try XCTUnwrap(layout.key(id: "m")).frame.maxX, accuracy: 0.001, context)
             }
             // Never narrower than a letter key, even at 320 pt with a globe.
             XCTAssertTrue(left.allSatisfy { $0.frame.width >= m.unit }, context)
+        }
+    }
+
+    /// Beta 47, on a folded Duo (452 of the screen's 466 pt, key size 3): a smaller return. Until beta 46 the emoji key was at
+    /// 106.9 to 154.3 and return began at 343.5.
+    func test_bottomRow_whereEmojiAndReturnWereHitByMistake_isTheSpaceBar() throws {
+        let metrics = KeyboardMetrics.forSize(.three, width: 452, compactHeight: false, screenWidth: 466)
+        for page in KeyboardPage.allCases {
+            let layout = KeyboardLayout(page: page, metrics: metrics, showsGlobe: false)
+            let space = try XCTUnwrap(layout.key(id: "space")).frame
+            XCTAssertEqual(space.minX, 114.5, accuracy: 0.05)
+            XCTAssertEqual(space.width, 268.8, accuracy: 0.05, "177.2 before")
+            XCTAssertEqual(try XCTUnwrap(layout.key(id: "return")).frame.width, 62.7, accuracy: 0.05, "108.5 before")
+            XCTAssertEqual(try XCTUnwrap(layout.key(id: "hide")).frame.maxX, 108.5, accuracy: 0.05)
+            for x in stride(from: CGFloat(109), through: 389, by: 1) {
+                XCTAssertEqual(layout.key(at: CGPoint(x: x, y: space.midY))?.id, "space", "\(page) at \(x)")
+            }
+            XCTAssertEqual(layout.key(at: CGPoint(x: 390, y: space.midY))?.id, "return")
+            XCTAssertEqual(layout.key(at: CGPoint(x: 452, y: metrics.totalHeight))?.id, "return", "to the very corner")
+            // A thumb that comes down low on delete, in the gap over return.
+            for x in stride(from: CGFloat(394), through: 452, by: 2) {
+                XCTAssertEqual(layout.key(at: CGPoint(x: x, y: space.minY - 0.5))?.id, "delete", "\(page) at \(x)")
+            }
+            XCTAssertEqual(layout.touchArea(for: try XCTUnwrap(layout.key(id: "hide"))).width, 54.25, accuracy: 0.05)
+            XCTAssertEqual(layout.touchArea(for: try XCTUnwrap(layout.key(id: "return"))).width, 62.7, accuracy: 0.05, "to the edge")
+        }
+    }
+
+    /// Beta 47: the gaps around return and the hide key (the emoji key until beta 55) belong to the keys that were meant when those
+    /// two are hit by mistake. On every width, whole and split, nothing in a gap is lost.
+    func test_returnAndEmoji_takeOnlyWhatLandsOnThem() throws {
+        var layouts = allLayouts()
+        for width in [655, 801, 951] as [CGFloat] {
+            for split in [SplitKeys.small, .big] {
+                let metrics = KeyboardMetrics.forSize(.three, width: width, compactHeight: false, split: split)
+                XCTAssertTrue(metrics.isSplit)
+                layouts += KeyboardPage.allCases.map { KeyboardLayout(page: $0, metrics: metrics, showsGlobe: false) }
+            }
+        }
+        for layout in layouts {
+            let m = layout.metrics, context = "\(layout.page) \(m.width) split \(m.isSplit) globe \(layout.showsGlobe)"
+            let bars = layout.keys.filter { $0.kind == .space }
+            let hide = try XCTUnwrap(layout.keys.first { $0.kind == .hide }), ret = try XCTUnwrap(layout.key(id: "return"))
+            let first = try XCTUnwrap(bars.first), last = try XCTUnwrap(bars.last)
+            func at(_ x: CGFloat, _ y: CGFloat) -> LaidOutKey? { layout.key(at: CGPoint(x: x, y: y)) }
+            for part in [0.05, 0.5, 0.95] as [CGFloat] {
+                XCTAssertEqual(at(last.frame.maxX + part * (ret.frame.minX - last.frame.maxX), ret.frame.midY)?.id, last.id, context)
+                XCTAssertEqual(at(hide.frame.maxX + part * (first.frame.minX - hide.frame.maxX), ret.frame.midY)?.id, first.id, context)
+                for key in [hide, ret] {
+                    let x = key.frame.minX + part * key.frame.width
+                    for y in [0.05, 0.45, 0.55, 0.95] as [CGFloat] {
+                        XCTAssertEqual(at(x, key.frame.minY - m.rowGap * (1 - y))?.row, 2, "\(key.id), \(context)")
+                    }
+                    for y in [key.frame.minY + 0.1, key.frame.midY, key.frame.maxY, m.totalHeight] {
+                        XCTAssertEqual(at(x, y)?.id, key.id, context)
+                    }
+                }
+            }
+            XCTAssertEqual(at(m.width, ret.frame.midY)?.id, "return", context)
+            XCTAssertGreaterThanOrEqual(layout.touchArea(for: ret).width, 44, "a thumb still fits: \(context)")
         }
     }
 
@@ -235,20 +295,20 @@ final class KeyboardLayoutTests: XCTestCase {
         for width in widths {
             let layout = layout(width: width, globe: true)
             guard let globe = layout.keys.first(where: { $0.kind == .globe }),
-                  let emoji = layout.keys.first(where: { $0.kind == .emoji }),
-                  let space = layout.keys.first(where: { $0.kind == .space }) else { return XCTFail("no globe, emoji or space") }
+                  let hide = layout.keys.first(where: { $0.kind == .hide }),
+                  let space = layout.keys.first(where: { $0.kind == .space }) else { return XCTFail("no globe, hide or space") }
             let area = layout.touchArea(for: globe)
-            let onEmoji = CGPoint(x: area.maxX + 4, y: globe.frame.midY)   // just right of the globe's button
+            let onHide = CGPoint(x: area.maxX + 4, y: globe.frame.midY)   // just right of the globe's button
             let onGlobe = CGPoint(x: globe.frame.midX, y: globe.frame.midY)
-            XCTAssertEqual(layout.key(at: onEmoji)?.id, emoji.id)
-            XCTAssertEqual(layout.key(touched: onEmoji, aimed: onGlobe)?.id, emoji.id, "width \(width)")
+            XCTAssertEqual(layout.key(at: onHide)?.id, hide.id)
+            XCTAssertEqual(layout.key(touched: onHide, aimed: onGlobe)?.id, hide.id, "width \(width)")
             let onSpace = CGPoint(x: space.frame.minX + 2, y: space.frame.midY)
             XCTAssertEqual(layout.key(touched: onSpace, aimed: onGlobe)?.id, space.id, "width \(width)")
             // Every other key still comes from the aimed point.
             let n = layout.keys.first { $0.id == "n" }!, m = layout.keys.first { $0.id == "m" }!
             XCTAssertEqual(layout.key(touched: CGPoint(x: n.frame.midX, y: n.frame.midY),
                                       aimed: CGPoint(x: m.frame.midX, y: m.frame.midY))?.id, "m")
-            XCTAssertNil(layout.key(touched: onEmoji, aimed: CGPoint(x: 10, y: -5)), "aimed above the keys")
+            XCTAssertNil(layout.key(touched: onHide, aimed: CGPoint(x: 10, y: -5)), "aimed above the keys")
         }
     }
 
@@ -446,10 +506,35 @@ final class KeyboardLayoutTests: XCTestCase {
 
     func test_variantIndex_picksTheNearestCell() {
         let cells = [CGRect(x: 0, y: 0, width: 30, height: 40), CGRect(x: 30, y: 0, width: 30, height: 40)]
-        XCTAssertEqual(KeyboardLayout.variantIndex(at: 5, cells: cells), 0)
-        XCTAssertEqual(KeyboardLayout.variantIndex(at: 59, cells: cells), 1)
-        XCTAssertEqual(KeyboardLayout.variantIndex(at: 500, cells: cells), 1)
-        XCTAssertNil(KeyboardLayout.variantIndex(at: 5, cells: []))
+        func index(_ x: CGFloat, up: CGFloat = 0, _ cells: [CGRect]) -> Int? {
+            KeyboardLayout.variantIndex(at: CGPoint(x: x, y: 100 - up), openedAt: CGPoint(x: 0, y: 100), cells: cells)
+        }
+        XCTAssertEqual(index(5, cells), 0)
+        XCTAssertEqual(index(59, cells), 1)
+        XCTAssertEqual(index(500, cells), 1)
+        XCTAssertEqual(index(59, up: 200, cells), 1, "one row: how high the finger is doesn't matter")
+        XCTAssertNil(index(5, []))
+    }
+
+    /// Beta 52: m's ten in two rows: from the period to the right, then the upper row to the "!".
+    func test_mHasTwoRows_thePeriodOverIt_allWithinTwoCellsAndOneUp() throws {
+        for layout in allLayouts() where layout.page == .letters {
+            let key = try XCTUnwrap(layout.key(id: "m")), marks = HoldSymbols.menu(for: "m", uppercase: false)
+            let cells = layout.variantCells(for: key, count: marks.count)
+            let byPlace = zip(marks, cells).sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }.map(\.0)
+            XCTAssertEqual(byPlace, [":", "-", "/", "&", "!", "¿", "?", ".", ",", ";"], "width \(layout.metrics.width)")
+            if layout.metrics.width >= 375 {   // (narrower, five cells of 32 pt don't fit around it: 16 pt off at 320)
+                XCTAssertLessThan(abs(cells[0].midX - key.frame.midX), 10, "the period over the key at width \(layout.metrics.width)")
+            }
+            for (a, b) in zip(cells, cells.dropFirst()) { XCTAssertFalse(a.insetBy(dx: 0.5, dy: 0.5).intersects(b.insetBy(dx: 0.5, dy: 0.5))) }
+            // The same slides wherever on the key the finger landed: as many cells across as they're apart, and up for the upper row.
+            for start in [CGPoint(x: key.frame.minX, y: key.frame.minY), CGPoint(x: key.frame.midX, y: key.frame.midY), CGPoint(x: key.frame.maxX, y: key.frame.maxY)] {
+                for (index, cell) in cells.enumerated() {
+                    let point = CGPoint(x: start.x + cell.midX - cells[0].midX, y: start.y - (index < 5 ? 0 : 0.75 * cell.height))
+                    XCTAssertEqual(KeyboardLayout.variantIndex(at: point, openedAt: start, cells: cells), index, marks[index])
+                }
+            }
+        }
     }
 }
 
@@ -470,24 +555,25 @@ final class TypingRulesTests: XCTestCase {
         XCTAssertEqual("qwertyuiop".compactMap { HoldSymbols.hint(for: String($0)) }.joined(), "1234567890")
         let all = "abcdefghijklmnopqrstuvwxyz".compactMap { HoldSymbols.hint(for: String($0)) }
         XCTAssertEqual(Set(all).count, 26, "no symbol on two keys")
+        XCTAssertEqual(HoldSymbols.hint(for: "m"), ".,?", "its period first")
     }
 
     func test_holdSymbols_aKeyWithoutAccents_typesItsSymbolWhenLetGo() {
         XCTAssertEqual(HoldSymbols.menu(for: "l", uppercase: false), [")"])
         XCTAssertEqual(HoldSymbols.menu(for: "q", uppercase: true), ["1"])
-        XCTAssertEqual(HoldSymbols.menu(for: "m", uppercase: false), ["?", "¿"])
+        XCTAssertEqual(HoldSymbols.menu(for: "m", uppercase: false), [".", ",", ";", "?", "¿", ":", "-", "/", "&", "!"])
     }
 
     func test_holdSymbols_spanishAccentsStayFirst_symbolRightAfterThem() {
         XCTAssertEqual(HoldSymbols.menu(for: "a", uppercase: false), ["á", "@", "à", "ä", "â", "ã", "å"])
-        XCTAssertEqual(HoldSymbols.menu(for: "u", uppercase: false), ["ú", "ü", "7", "ù", "û"])
+        XCTAssertEqual(HoldSymbols.menu(for: "u", uppercase: false), ["7", "ú", "ü", "ù", "û"])
         XCTAssertEqual(HoldSymbols.menu(for: "n", uppercase: false), ["ñ", "!", "¡"])
         // ç isn't Spanish: holding c gives the ' its corner shows, ç one slide away.
         XCTAssertEqual(HoldSymbols.menu(for: "c", uppercase: false), ["'", "ç"])
     }
 
     func test_holdSymbols_capitalsApplyToAccentsOnly() {
-        XCTAssertEqual(HoldSymbols.menu(for: "e", uppercase: true), ["É", "3", "È", "Ë", "Ê"])
+        XCTAssertEqual(HoldSymbols.menu(for: "e", uppercase: true), ["3", "É", "È", "Ë", "Ê"])
         XCTAssertEqual(HoldSymbols.menu(for: "n", uppercase: true), ["Ñ", "!", "¡"])
     }
 

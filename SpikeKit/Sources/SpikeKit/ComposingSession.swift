@@ -194,6 +194,20 @@ public struct ComposingSession {
         return [.deleteBackward(typed.text.count)]
     }
 
+    /// Beta 56: `takeBack` for the letters several fingers typed one right after another before they turned out to be swiping
+    /// one word together, oldest first. All of them or none: only while the field shows exactly what the last one left, each one
+    /// was typed right after the one before it, and none but the first did more than type its letter.
+    public mutating func takeBack(_ typed: [TypedOnTouch], editCount: Int, field: UUID?, textBefore: String?) -> [TextEdit] {
+        guard let last = typed.last else { return [] }
+        for (before, after) in zip(typed, typed.dropFirst()) {
+            guard after.isPlainInsert, after.editCount == before.editCount + 1, after.field == before.field else { return [] }
+        }
+        guard last.stillShows(textBefore: textBefore, editCount: editCount, field: field) else { return [] }
+        for one in typed.reversed() where letters.last?.text == one.text { letters.removeLast() }
+        lastCorrection = nil
+        return [.deleteBackward(typed.reduce(0) { $0 + $1.text.count })]
+    }
+
     /// Build 32: everything a key did when it landed, taken back: the space bar held down for the cursor
     /// types no space, as on Apple's keyboard (which types it only on the lift), so its double-space period
     /// or the correction it applied goes too. Only while the field shows exactly what the key left; the word

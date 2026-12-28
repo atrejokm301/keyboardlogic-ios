@@ -16,9 +16,9 @@ enum TileArt: Hashable {
 /// still (the small keyboard is what keeps moving). With Reduce Motion it's still from the start.
 final class LookTileView: UIView {
     private(set) var art: TileArt?
-    /// Background Black: dark in Light Mode too, as the keyboard is.
+    /// Background Black: its keys, and what's drawn on them, are dark in Light Mode too.
     private var isBlack = false
-    /// The look at its own size, scaled down into the tile.
+    /// The look at its own size, scaled down into the tile. On Black it's dark, and the tile round it iOS's tray as ever (beta 48).
     private let canvas = UIView()
     private let trail = SwipeTrailView()
     private var dictation: DictationArtwork?
@@ -65,11 +65,14 @@ final class LookTileView: UIView {
         guard art != self.art || black != isBlack else { return }
         self.art = art
         isBlack = black
-        overrideUserInterfaceStyle = black ? .dark : .unspecified
+        canvas.overrideUserInterfaceStyle = black ? .dark : .unspecified
         switch art {
-        case .lights, .slide: backgroundColor = black ? .black : KeyboardStageView.tray
+        case .lights, .slide: backgroundColor = KeyboardStageView.tray
         case .trail, .dictation: backgroundColor = Theme.tile
         }
+        // The swipe line has no keys under it here: on Black its tile stands in for one.
+        if case .trail = art { overrideUserInterfaceStyle = black ? .dark : .unspecified } else { overrideUserInterfaceStyle = .unspecified }
+        updateTraitsIfNeeded()
         replay()
     }
 
@@ -241,9 +244,14 @@ final class LookTileView: UIView {
 
     // MARK: Windows on the keyboard
 
+    /// As the keys here have them (Black's are dark in Light Mode too).
+    private var keysTraits: UITraitCollection {
+        isBlack ? traitCollection.modifyingTraits { $0.userInterfaceStyle = .dark } : traitCollection
+    }
+
     /// The keyboard the lights and the delete slides are cut out of: the folded Duo's, at Apple's key size.
     private static let layout = KeyboardLayout(page: .letters, metrics: .forSize(.standard, width: 452, compactHeight: false),
-                                               showsGlobe: true)
+                                               showsGlobe: false)
 
     /// Puts the keyboard so that `spot` is in the middle of the tile, and makes the keys that show.
     private func openWindow(on spot: CGPoint, size: CGSize, key keyColour: UIColor, text: UIColor, letters: Bool) {
@@ -267,11 +275,12 @@ final class LookTileView: UIView {
     }
 
     private func showLights(_ style: KeyboardLights, size: CGSize) {
-        let isDark = traitCollection.userInterfaceStyle == .dark
-        // Halo is the return key's; the light bar runs along the keyboard's top, over the bar.
+        let isDark = keysTraits.userInterfaceStyle == .dark
+        // Halo is the space bar's and return's: the keyboard's right end (beta 47: return alone is too narrow to fill a tile). The light
+        // bar runs along the keyboard's top, over the bar.
         let spot = style == .lightBar ? CGRect(x: 0, y: 0, width: Self.layout.metrics.width, height: Self.layout.metrics.touchTop)
             : Self.layout.keys.first { style == .halo ? $0.kind == .returnKey : $0.id == "g" }?.frame ?? .zero
-        openWindow(on: CGPoint(x: spot.midX, y: spot.midY), size: size,
+        openWindow(on: CGPoint(x: style == .halo ? spot.maxX + 14 - size.width / 2 : spot.midX, y: spot.midY), size: size,
                    key: isDark ? UIColor(white: KeyboardLights.keyGrey, alpha: 1) : .white, text: isDark ? .white : .black,
                    letters: !style.drawsLetters)
         let made = KeyLightsView(style: style)
@@ -325,7 +334,8 @@ final class LookTileView: UIView {
         let passed = Self.layout.keys.map(\.frame).filter { abs($0.midY - key.midY) < 1 && $0.maxX > left && $0.minX < key.minX }
         slideBand.update(SlideGeometry(key: key, fingerX: finger, origin: key.midX, pitch: m.pitch, gapBelow: key.maxY + m.rowGap / 2,
                                        gapAbove: key.minY - m.rowGap / 2, passed: passed, words: Array(words.reversed().prefix(taken)),
-                                       keyboard: CGRect(x: 0, y: 0, width: m.width, height: m.totalHeight), traits: traitCollection))
+                                       keyboard: CGRect(x: 0, y: 0, width: m.width, height: m.totalHeight),
+                                       traits: keysTraits, panel: traitCollection))
     }
 
     /// A letter's shape in a key, as `KeyCapView.glyphPath` gives it on the keyboard.

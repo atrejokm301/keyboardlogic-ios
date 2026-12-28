@@ -7,12 +7,12 @@ UIKit, the app around it is SwiftUI, and the logic is a Swift package with its o
   <img src="media/swipe-trails.webp" width="640" alt="Words swiped on the keyboard. The trail behind the finger is lightning, then a galaxy, Matrix rain, fireworks, an aura and neon.">
 </p>
 
-This is the source code of version 44, with example IDs for you to replace with your own.
+This is the source code of version 57, with example IDs for you to replace with your own.
 
 ## See it move
 
 Above: six of the sixteen swipe trails. The clips on this page were recorded in the iOS simulator, with sample words and a
-pretend voice. The same clips as full-quality videos are in [`media/`](media), to download.
+pretend voice, and show version 44: the bottom row and a few looks have changed since. The same clips as full-quality videos are in [`media/`](media), to download.
 
 ### Dictation
 
@@ -69,11 +69,16 @@ The settings you change most open right where the keys are, without leaving the 
 
 ## What it does
 
-- **Typing** in both languages at once: autocorrect that leaves voseo and slang alone, next-word suggestions, five key
-  sizes, split keys for the iPhone Duo's inner screen, a tap test that moves each tap toward where you aim, an emoji
-  panel, and hot keys that type a text or open an app.
+- **Typing** in both languages at once: next-word suggestions, five key sizes, split keys for the iPhone Duo's inner
+  screen, a tap test that moves each tap toward where you aim, symbols by holding a key (you set how long), an emoji panel
+  behind the return key, a key that puts the keyboard away, and hot keys that type a text or open an app.
+- **Autocorrect of its own**, without Apple's spell checker: Light, Default or Aggressive. It leaves voseo and slang alone,
+  finds missed spaces, and puts accents back where the sentence asks for them ("me gusta la musica").
 - **Swipe typing**, read by a small neural network on the phone, with a classic reader (after SHARK2) behind it.
   Swipe typing is powered by "FUTO Swipe" technology.
+- **Swiping with both thumbs**: each thumb slides over its own letters, or taps one, and the word goes in when both are up.
+  Each stroke is read by itself, then the word list is searched for the word whose letters fit them all.
+- **Key sounds**: thirteen, off until you pick one.
 - **Dictation inside the keyboard**, with your choice of engine:
   - in the cloud, with your own key: ElevenLabs, Gemini, or Gemini's Transcribe Live;
   - on the iPhone, with or without internet: Parakeet (Spanish and English) and Kirinki (English);
@@ -142,8 +147,8 @@ iPhone's Keychain.
 
 ## Credits
 
-This keyboard uses other people's work: FUTO's swipe network, Android's word lists, Tatoeba's sentences, Kirinki and
-Parakeet, Unicode's emoji data, FluidAudio, ExecuTorch, and the page logic of ios-keyboard-dictation.
+This keyboard uses other people's work: FUTO's swipe network, Android's word lists, word counts from
+OpenSubtitles, Tatoeba's sentences, Kirinki and Parakeet, Unicode's emoji data, FluidAudio, ExecuTorch, and the page logic of ios-keyboard-dictation.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what comes from where and under which licence.
 
 ## Licence

@@ -174,7 +174,8 @@ public enum SwipeText {
     }
 }
 
-/// Which language is being written, from the words before the cursor.
+/// Which language is being written, from the words before the cursor. (Beta 50: swipes use `SwipeLean` instead; this yes or
+/// no stays for comparing with it.)
 public enum SwipeContext {
     /// How many words back are looked at.
     static let reach = 5
@@ -233,13 +234,20 @@ public struct SwipedWord: Equatable, Sendable {
     public let secondTry: Bool
     /// Beta 35: the words before changed which word this is (for the counts only).
     public let byContext: Bool
+    /// Beta 50: which lists it's in (for the counts only).
+    public let languages: SwipeLanguages
+    /// Beta 56: swiped with both thumbs (for the counts only).
+    public let byThumbs: Bool
     let editCount: Int
     let field: UUID?
 
     /// `before` is the text before the cursor just before `word` is inserted (any space already in).
     public init(word: String, alternatives: [String], before: String?, editCount: Int, field: UUID?,
-                heldBack: Set<String> = [], secondTry: Bool = false, byContext: Bool = false) {
+                heldBack: Set<String> = [], secondTry: Bool = false, byContext: Bool = false, languages: SwipeLanguages = [],
+                byThumbs: Bool = false) {
         self.word = word
+        self.byThumbs = byThumbs
+        self.languages = languages
         self.alternatives = alternatives
         fieldAfter = String(((before ?? "") + word).suffix(ComposingSession.undoContext))
         spot = String((before ?? "").suffix(ComposingSession.undoContext))
@@ -303,7 +311,11 @@ public struct DeletedSwipes: Equatable, Sendable {
 /// The counts of one keyboard showing: how many, never which words or where the finger went.
 public struct SwipeCounts: Equatable, Sendable {
     /// Fingers that left their key far enough to count as swiping.
-    public var started = 0
+    public private(set) var started = 0
+    /// Beta 46: how long after its finger landed each of them did: under 60, 100 and 150 ms, and later. That's how far the
+    /// swipe's sound comes behind its letter's.
+    public private(set) var startedWithin = [0, 0, 0, 0]
+    static let startLimits = [0.06, 0.1, 0.15]
     /// Swipes that typed a word.
     public var typed = 0
     /// Swipes no word fitted: the keyboard did what a tap would have.
@@ -343,11 +355,38 @@ public struct SwipeCounts: Equatable, Sendable {
     public var tracedLess = 0
     public var contextDeleted = 0
     public var heldToLine = 0
+    /// Beta 50: the words typed, and those turned down right after (deleted, or swapped in the bar), by the list they're in:
+    /// Spanish only, English only, both or the user's own. And words typed that only the user's own typing knows
+    /// (`SwipeHabits.words`).
+    public private(set) var typedBy = [0, 0, 0]
+    public private(set) var turnedDownBy = [0, 0, 0]
+    public var onlyHis = 0
+    /// Beta 56: words begun with both thumbs, those that typed a word, the strokes in them and how many were taps, and those
+    /// turned down right after (deleted, or swapped in the bar).
+    public var thumbWords = 0
+    public var thumbTyped = 0
+    public var thumbStrokes = 0
+    public var thumbTaps = 0
+    public var thumbTurnedDown = 0
 
     public init() {}
 
+    private static func place(_ languages: SwipeLanguages) -> Int {
+        let spanish = languages.contains(.spanish), english = languages.contains(.english)
+        return spanish == english ? 2 : spanish ? 0 : 1
+    }
+
+    public mutating func typed(_ languages: SwipeLanguages) { typedBy[Self.place(languages)] += 1 }
+    public mutating func turnedDown(_ languages: SwipeLanguages) { turnedDownBy[Self.place(languages)] += 1 }
+
+    /// A finger counts as swiping from now on, `wait` seconds after it landed.
+    public mutating func start(after wait: TimeInterval) {
+        started += 1
+        startedWithin[Self.startLimits.firstIndex { wait < $0 } ?? Self.startLimits.count] += 1
+    }
+
     public var line: String? {
-        guard started > 0 else { return nil }
+        guard started > 0 || thumbWords > 0 else { return nil }
         return "\(started) swipes: \(typed) typed a word (\(short) of them two keys or shorter), "
             + "\(unread) fitted no word, \(interrupted) ended by another finger, \(deleted) deleted right after, "
             + "\(swapped) swapped from the bar, \(letterStayed) left their first letter as typed; "
@@ -358,19 +397,27 @@ public struct SwipeCounts: Equatable, Sendable {
             + "traced: \(tracedAll) all, \(tracedEnough) enough, \(tracedLess) less; \(contextDeleted) of those the words before "
             + "changed turned down (deleted or swapped), \(heldToLine) kept to the line (the words before wanted a word traced too little); "
             + String(format: "slowest read %.1f ms", slowestMilliseconds)
+            + "; began under 60 ms after the finger landed: \(startedWithin[0]), under 100: \(startedWithin[1]), under 150: "
+            + "\(startedWithin[2]), later: \(startedWithin[3])"
+            + "; turned down of typed: Spanish \(turnedDownBy[0]) of \(typedBy[0]), English \(turnedDownBy[1]) of \(typedBy[1]), "
+            + "in both \(turnedDownBy[2]) of \(typedBy[2]); \(onlyHis) learned words no list has"
+            + "; with both thumbs: \(thumbWords) words, \(thumbTyped) typed, \(thumbTurnedDown) turned down, \(thumbStrokes) strokes "
+            + "(\(thumbTaps) of them taps)"
     }
 }
 
 extension SwipeLexicon {
-    /// The personal words as a list a swipe can type. Each counts as an everyday word (no more: where a
-    /// personal word traces the same path as a commoner one, the commoner one is typed and the personal
-    /// one is offered in the bar). Phrases and anything with a character that has no key are left out.
-    public static func own(_ words: some Sequence<String>, keys: SwipeKeys = .qwerty) -> SwipeLexicon {
+    /// The user's own words as a list a swipe can type. Each counts as an everyday word (no more: where one of
+    /// the user's words traces the same path as a commoner one, the commoner one is typed and the user's is
+    /// offered in the bar). Phrases and anything with a character that has no key are left out. Beta 50:
+    /// `habits`: words no list has that the user writes (`SwipeHabits.words`), each as common as the user makes
+    /// it.
+    public static func own(_ words: some Sequence<String>, habits: [SwipeWord] = [], keys: SwipeKeys = .qwerty) -> SwipeLexicon {
         // Accents as one character each ("é", not "e" and a mark), as the keys type them: the word then
         // counts, and deletes, as it looks.
         SwipeLexicon(words: words.map {
             SwipeWord($0.precomposedStringWithCanonicalMapping, frequency: ownFrequency, languages: .own)
-        }, keys: keys)
+        } + habits, keys: keys)
     }
 
     /// Where the personal words sit on the word lists' 0–255 scale: with "chivo" (90) and "vos"

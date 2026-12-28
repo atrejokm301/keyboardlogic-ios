@@ -461,7 +461,7 @@ final class HapticSettingsTests: XCTestCase {
 
 final class KeyTimingTests: XCTestCase {
     private let kinds: [KeyKind] = [.character("a"), .character("1"), .space, .returnKey, .shift, .delete,
-                                    .page(.numbers), .page(.letters), .globe, .emoji]
+                                    .page(.numbers), .page(.letters), .globe, .hide]
 
     func test_onTouch_lettersSpaceAndPagesActAtOnce_returnWaits() {
         let acts = kinds.map { KeyTiming.touch.actsOnTouch($0, inPrivateField: false) }
@@ -524,7 +524,7 @@ final class KeysMovedTests: XCTestCase {
         }
         var session = ComposingSession()
         taps("teh", outer).forEach { session.typed($0) }
-        let before = Autocorrector(source: RecordedSource(), keys: outerKeys)
+        let before = RealWords.corrector(outerKeys)
             .strip(for: session.letters, textBefore: "", autocorrect: true)
         XCTAssertEqual(before.correction, "the")
         // Without carrying them over, the taps are judged against keys that moved away.
@@ -534,7 +534,7 @@ final class KeysMovedTests: XCTestCase {
         session.keysMoved(from: outerKeys, to: innerKeys)
         XCTAssertEqual(session.letters, taps("teh", inner), "each tap is on its own key again")
         XCTAssertEqual(session.word, "teh")
-        let after = Autocorrector(source: RecordedSource(), keys: innerKeys)
+        let after = RealWords.corrector(innerKeys)
             .strip(for: session.letters, textBefore: "", autocorrect: true)
         XCTAssertEqual(after, before)
     }
@@ -552,8 +552,8 @@ final class KeysMovedTests: XCTestCase {
         // Before the first layout the corrector has stand-in keys 440 pt wide: a word found in the text
         // field (no taps) must not depend on them.
         let letters = "teh".map { TypedLetter(String($0), origin: .unknown) }
-        let narrow = Autocorrector(source: RecordedSource(), keys: LetterKeys(metrics: .forSize(.two, width: 440, compactHeight: false)))
-        let wide = Autocorrector(source: RecordedSource(), keys: innerKeys)
+        let narrow = RealWords.corrector(LetterKeys(metrics: .forSize(.two, width: 440, compactHeight: false)))
+        let wide = RealWords.corrector(innerKeys)
         XCTAssertEqual(narrow.strip(for: letters, textBefore: "", autocorrect: true),
                        wide.strip(for: letters, textBefore: "", autocorrect: true))
     }

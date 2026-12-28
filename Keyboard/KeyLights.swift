@@ -1,19 +1,41 @@
 import SpikeKit
 import UIKit
 
-/// Beta 17: the RGB light of Background Black (`KeyboardLights`). One gradient of the wheel's colours, two
+/// Beta 17: the RGB light of Backgrounds RGB and Black (`KeyboardLights`). One gradient of the wheel's colours, two
 /// widths wide, slides across the keyboard and shows only through a mask of thin shapes: the keys' outlines,
 /// a line along the top, the keys' bottom edges, rings round space and return, or the letters. One layer and
 /// one animation for the whole keyboard (not one per key), and a wider faint copy of each shape in the mask
 /// for the glow, so no shadows. It lies over the keys and under the swipe line and the pop-ups.
 /// It moves only after `wake()`, and `settle()` holds it where it is (the typing view settles it a few seconds
 /// after the last touch, and when it closes); with Reduce Motion it never moves.
-/// Beta 19, round 2: Underglow lights the gaps between the keys (the mask is the space round each row of keys,
-/// with the keys cut out). Spectrum is Breathe's letters without the breath. Ripple has no sliding gradient: one
+/// Beta 19, round 2: Spectrum is Breathe's letters without the breath. Ripple has no sliding gradient: one
 /// ring, restarted by each key pressed, lights the outlines round it. Starfield has none either: a few stars
 /// (each one key's outline and its glow, in a colour of the wheel) light up and fade in turn. Their animations
 /// all sit in `stage`, so settling holds them too; a fixed handful of layers, never one per key.
+/// Beta 48: a light is on or round a key, or a thin line: none fills the space behind the keys, where iOS's panel would frame it
+/// (Underglow did, and is gone: `KeyboardLights`).
 final class KeyLightsView: UIView {
+    /// Light Bar's line begins and ends this far in, clear of the round corners of iOS's panel.
+    static let barInset: CGFloat = 22
+    /// It thins out to a point, and its glow fades, over this much at both ends.
+    static let barFade: CGFloat = 56
+    /// The glow under that line, fading downwards and out at its ends (beta 48: they were straight cuts, which made it a box over the bar's
+    /// buttons on iOS's light panel). The two columns in the middle stretch to the keyboard's width.
+    private static let barLight: CGImage? = {
+        let width = Int(barFade) * 2 + 2, height = 22
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let end = min(1, (CGFloat(min(x, width - 1 - x)) + 0.5) / barFade)
+                let alpha = 0.5 * end * end * (3 - 2 * end) * (1 - (CGFloat(y) + 0.5) / CGFloat(height))
+                for channel in 0..<4 { pixels[(y * width + x) * 4 + channel] = UInt8((alpha * 255).rounded()) }   // white, premultiplied
+            }
+        }
+        guard let data = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }()
     /// One key, as the light needs it (in this view's coordinates).
     struct Key {
         var frame: CGRect
@@ -40,7 +62,7 @@ final class KeyLightsView: UIView {
     let core = CAShapeLayer()
     let glow = CAShapeLayer()
     /// Light Bar's glow: a soft fade down from the line.
-    private let barGlow = CAGradientLayer()
+    private let barGlow = CALayer()
     private let shapes = CALayer()
     /// Paused and resumed as a whole: the gradient and its animations, never the view (whose alpha the dictation
     /// fade sets).
@@ -99,12 +121,11 @@ final class KeyLightsView: UIView {
         }
         layer.addSublayer(stage)
         let white = UIColor.white.cgColor
-        let filled = style == .lightBar || style == .underglow || style.drawsLetters
+        let filled = style == .lightBar || style.drawsLetters
         core.fillColor = filled ? white : nil
         core.strokeColor = filled ? nil : white
         core.lineWidth = style == .prism ? 2 : (style == .halo ? 1.5 : 1.2)
         core.lineCap = .round
-        core.opacity = style == .underglow ? Float(KeyboardLights.underglowStrength) : 1
         glow.fillColor = nil
         glow.strokeColor = white
         glow.lineJoin = .round
@@ -112,20 +133,16 @@ final class KeyLightsView: UIView {
         glow.lineWidth = style == .breathe ? 2 : 6
         glow.opacity = style == .breathe ? 0.25 : 0.28
         if style == .lightBar {
-            barGlow.colors = [UIColor(white: 1, alpha: 0.5).cgColor, UIColor(white: 1, alpha: 0).cgColor]
+            barGlow.contents = Self.barLight
+            let whole = 2 * Self.barFade + 2
+            barGlow.contentsCenter = CGRect(x: Self.barFade / whole, y: 0, width: 2 / whole, height: 1)
             shapes.addSublayer(barGlow)
-        } else if style != .spectrum && style != .underglow {   // Spectrum's letters are crisp; Underglow fills
+        } else if style != .spectrum {   // Spectrum's letters are crisp
             shapes.addSublayer(glow)
         }
         shapes.addSublayer(core)
         // The stars draw themselves; every other light shows through its shapes.
         layer.mask = style == .starfield ? nil : shapes
-        // Underglow reaches the panel's edges: cut to its round corners (the same as the panel's).
-        if style == .underglow {
-            layer.cornerRadius = KeyboardLook.blackCorner
-            layer.cornerCurve = .continuous
-            layer.masksToBounds = true
-        }
         // No implicit fades when the shapes change (a page change, shift), a ring moves or a star goes to
         // another key: the light follows at once.
         let still: [String: CAAction] = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "frame": NSNull(),
@@ -185,12 +202,15 @@ final class KeyLightsView: UIView {
             star.core.frame = bounds
             star.glow.frame = bounds
         }
+        // Beta 47: whenever the height changes too. On the Duo iOS gives the keyboard its width first and its full height after
+        // that, and the light round the bottom row ended in a straight cut. (It slides sideways only: a light already
+        // moving goes on where it is.)
+        colours.frame = CGRect(x: 0, y: 0, width: bounds.width * 2, height: bounds.height)
         guard bounds.width != laidOutWidth else { return }
         laidOutWidth = bounds.width
         let wasMoving = isMoving
         let wasStarted = started
         stop()
-        colours.frame = CGRect(x: 0, y: 0, width: bounds.width * 2, height: bounds.height)
         if wasStarted {
             wake()
             if !wasMoving { settle() }
@@ -208,11 +228,9 @@ final class KeyLightsView: UIView {
         let radius = KeyboardLook.cornerRadius
         switch style {
         case .edge, .ripple:
-            for key in keys { path.addPath(UIBezierPath(roundedRect: key.frame.insetBy(dx: 0.6, dy: 0.6), cornerRadius: radius).cgPath) }
+            for key in keys { path.addPath(Self.outline(key.frame, inset: 0.6)) }
         case .halo:
-            for key in keys where key.isSpace || key.isReturn {
-                path.addPath(UIBezierPath(roundedRect: key.frame.insetBy(dx: 0.75, dy: 0.75), cornerRadius: radius).cgPath)
-            }
+            for key in keys where key.isSpace || key.isReturn { path.addPath(Self.outline(key.frame, inset: 0.75)) }
         case .prism:
             // The bottom edge, round its corners.
             for key in keys {
@@ -224,53 +242,22 @@ final class KeyLightsView: UIView {
                 path.addQuadCurve(to: CGPoint(x: edge.maxX, y: edge.maxY - corner), control: CGPoint(x: edge.maxX, y: edge.maxY))
             }
         case .lightBar:
-            // Clear of the black panel's round corners.
-            let inset = KeyboardLook.blackCorner
-            path.addRect(CGRect(x: inset, y: 0, width: max(bounds.width - 2 * inset, 0), height: 2))
-            barGlow.frame = CGRect(x: inset, y: 0, width: max(bounds.width - 2 * inset, 0), height: 22)
+            let line = CGRect(x: Self.barInset, y: 0, width: max(bounds.width - 2 * Self.barInset, 0), height: 2)
+            let thin = min(Self.barFade, line.width / 3)
+            path.move(to: line.origin)
+            path.addLine(to: CGPoint(x: line.maxX, y: 0))
+            path.addQuadCurve(to: CGPoint(x: line.maxX - thin, y: 2), control: CGPoint(x: line.maxX - thin / 2, y: 2))
+            path.addLine(to: CGPoint(x: line.minX + thin, y: 2))
+            path.addQuadCurve(to: line.origin, control: CGPoint(x: line.minX + thin / 2, y: 2))
+            path.closeSubpath()
+            barGlow.frame = CGRect(x: line.minX, y: 0, width: line.width, height: 22)
         case .breathe, .spectrum:
             for key in keys { if let glyphs = key.glyphs { path.addPath(glyphs) } }
-        case .underglow:
-            path.addPath(Self.underglow(keys.map(\.frame), in: bounds, radius: radius))
         case .starfield:
             showStars()
         }
         core.path = path
-        glow.path = style == .lightBar || style == .spectrum || style == .underglow ? nil : path
-    }
-
-    /// Underglow: the light under the whole keyboard, seen wherever there's no key: one piece from half a row's gap
-    /// above the top row to the bottom, out to both sides (beta 19: no band per row). The keys are cut out, so it
-    /// never shows through a key, even a faded one. With split keys the space between the halves lights too (halves
-    /// lit apart had ragged inner edges). The view's own round corners (the black panel's) clip it
-    /// at the bottom.
-    static func underglow(_ frames: [CGRect], in bounds: CGRect, radius: CGFloat) -> CGPath {
-        let path = CGMutablePath()
-        guard !frames.isEmpty, bounds.width > 0, bounds.height > 0 else { return path }
-        // Rows: keys whose middles line up.
-        var rows: [[CGRect]] = []
-        for frame in frames.sorted(by: { $0.midY < $1.midY }) {
-            if let first = rows.last?.first, abs(first.midY - frame.midY) < first.height / 2 {
-                rows[rows.count - 1].append(frame)
-            } else {
-                rows.append([frame])
-            }
-        }
-        rows = rows.map { $0.sorted { $0.minX < $1.minX } }
-        func middle(_ values: [CGFloat], or fallback: CGFloat) -> CGFloat {
-            let sorted = values.filter { $0 > 0 }.sorted()
-            return sorted.isEmpty ? fallback : sorted[sorted.count / 2]
-        }
-        let rowGap = middle(zip(rows, rows.dropFirst()).map { upper, lower in
-            (lower.map(\.minY).min() ?? 0) - (upper.map(\.maxY).max() ?? 0)
-        }, or: 11)
-        let top = max(bounds.minY, (frames.map(\.minY).min() ?? bounds.minY) - rowGap / 2)
-        let height = bounds.maxY - top
-        guard height > 0 else { return path }
-        path.addPath(UIBezierPath(rect: CGRect(x: bounds.minX, y: top, width: bounds.width, height: height)).cgPath)
-        // Drawn the other way round, each key cancels the light where it lies (the shape fills by winding).
-        for frame in frames { path.addPath(UIBezierPath(roundedRect: frame, cornerRadius: radius).reversing().cgPath) }
-        return path
+        glow.path = style == .lightBar || style == .spectrum ? nil : path
     }
 
     /// Moving: started the first time, resumed from where it settled after that. Nothing with Reduce Motion.
@@ -421,9 +408,15 @@ final class KeyLightsView: UIView {
         }
     }
 
+    /// The line round a key, this far inside its edge all round (beta 48: at the corners too; a rim of the black key showed there on
+    /// iOS's light panel).
+    private static func outline(_ key: CGRect, inset: CGFloat) -> CGPath {
+        UIBezierPath(roundedRect: key.insetBy(dx: inset, dy: inset), cornerRadius: KeyboardLook.cornerRadius - inset).cgPath
+    }
+
     private func place(_ star: Star, on key: Int) {
         star.key = key
-        let outline = UIBezierPath(roundedRect: keys[key].frame.insetBy(dx: 0.6, dy: 0.6), cornerRadius: KeyboardLook.cornerRadius).cgPath
+        let outline = Self.outline(keys[key].frame, inset: 0.6)
         star.core.path = outline
         star.glow.path = outline
     }

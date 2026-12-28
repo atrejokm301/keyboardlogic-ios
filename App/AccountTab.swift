@@ -34,6 +34,7 @@ struct AccountTab: View {
                 } footer: {
                     Text("""
                     Next-word starter pairs from [Tatoeba](https://tatoeba.org), CC BY 2.0 FR.
+                    How common words are from Android's word lists and [OpenSubtitles](https://www.opensubtitles.org).
                     [Kirinki-110M](https://huggingface.co/FeanorLabs/Kirinki-110M) by Feanor Labs / Auri, built on NVIDIA \
                     Parakeet, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its last layer is repackaged here \
                     so it can listen for your words.

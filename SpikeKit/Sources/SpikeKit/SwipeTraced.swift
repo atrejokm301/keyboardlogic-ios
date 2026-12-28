@@ -125,6 +125,15 @@ public enum SwipeTraced {
     /// the line). As it was when `own` is nil: the words before said nothing. `keptToLine`: `own` was put back first.
     public static func choose(_ found: [SwipeCandidate], own: SwipeCandidate?, demoted: Set<String> = [], points: [KeyPoint],
                               keys: SwipeKeys, settings: SwipeTracedSettings) -> (found: [SwipeCandidate], moved: Bool, keptToLine: Bool) {
+        choose(found, own: own, demoted: demoted, keys: keys, settings: settings) {
+            share(points, path: $0, keys: keys, radius: settings.radius, liftRadius: settings.liftRadius)
+        }
+    }
+
+    /// The same with the share worked out by `share` (beta 56: two thumbs' strokes).
+    public static func choose(_ found: [SwipeCandidate], own: SwipeCandidate?, demoted: Set<String> = [], keys: SwipeKeys,
+                              settings: SwipeTracedSettings, share: ([UInt8]) -> Share)
+        -> (found: [SwipeCandidate], moved: Bool, keptToLine: Bool) {
         guard let first = found.first, let own else { return (found, false, false) }
         let ownWord = own.word.lowercased(), ownPath = keys.path(for: own.word)
         func may(_ candidate: SwipeCandidate) -> Bool {
@@ -134,8 +143,7 @@ public enum SwipeTraced {
             guard let path = keys.path(for: candidate.word) else { return false }
             // The same keys: the words before are all that can tell them apart (mi perro, yo creo).
             if path == ownPath { return true }
-            return share(points, path: path, keys: keys, radius: settings.radius, liftRadius: settings.liftRadius)
-                .passes(settings.minimum)
+            return share(path).passes(settings.minimum)
         }
         if may(first) { return (found, false, false) }
         var reordered = found

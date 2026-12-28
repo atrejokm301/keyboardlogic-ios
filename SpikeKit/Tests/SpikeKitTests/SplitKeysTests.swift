@@ -109,10 +109,10 @@ final class SplitKeysTests: XCTestCase {
         XCTAssertEqual(side(1).right, ["h", "j", "k", "l"])
         XCTAssertEqual(side(2).left, ["shift", "z", "x", "c", "v"])
         XCTAssertEqual(side(2).right, ["b", "n", "m", "delete"])
-        XCTAssertEqual(side(3).left, ["page-numbers", "emoji", "space"])
+        XCTAssertEqual(side(3).left, ["page-numbers", "hide", "space"])
         XCTAssertEqual(side(3).right, [KeyboardLayout.splitSpaceID, "return"])
         XCTAssertEqual(layout(.small, globe: true).keys.filter { $0.row == 3 }.map(\.id),
-                       ["page-numbers", "globe", "emoji", "space", KeyboardLayout.splitSpaceID, "return"])
+                       ["page-numbers", "globe", "hide", "space", KeyboardLayout.splitSpaceID, "return"])
     }
 
     func test_split_halvesSitAtTheSides_withTheRoomBetween() throws {
@@ -134,8 +134,9 @@ final class SplitKeysTests: XCTestCase {
                 XCTAssertEqual(try frame(laid, "b").minX - frame(laid, "v").maxX, m.keyGap + m.splitGap, accuracy: 0.001)
                 XCTAssertEqual(try frame(laid, "space").maxX, try frame(laid, "v").maxX, accuracy: 0.001)
                 XCTAssertEqual(try frame(laid, KeyboardLayout.splitSpaceID).minX, try frame(laid, "b").minX, accuracy: 0.001)
-                XCTAssertEqual(try frame(laid, KeyboardLayout.splitSpaceID).maxX, try frame(laid, "n").maxX, accuracy: 0.001)
-                XCTAssertEqual(try frame(laid, "return").minX, try frame(laid, "m").minX, accuracy: 0.001)
+                // Beta 47: to the end of m, and a small return after it.
+                XCTAssertEqual(try frame(laid, KeyboardLayout.splitSpaceID).maxX, try frame(laid, "m").maxX, accuracy: 0.001)
+                XCTAssertEqual(try frame(laid, "return").minX, try frame(laid, "m").maxX + m.keyGap, accuracy: 0.001)
             }
         }
         // Small keys are the outer screen's size; big ones wider; both as tall as the key size says.

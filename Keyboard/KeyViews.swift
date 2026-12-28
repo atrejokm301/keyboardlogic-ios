@@ -10,6 +10,8 @@ final class KeyCapView: UIView {
     private let icon = UIImageView()
     /// Beta 24: the symbol holding the key gives, small and faint in its top-right corner (Gboard's place).
     private let hint = UILabel()
+    /// Beta 49: the space bar's emblem (nil: a plain bar, and every other key).
+    private(set) var emblem: SpaceEmblemView?
     private let kind: KeyKind
     /// Lowercase letters are drawn 2 pt higher: their x-height sits below the line's centre, so
     /// without it they look low next to capitals and symbols.
@@ -25,6 +27,8 @@ final class KeyCapView: UIView {
             }
         }
     }
+    /// Kept free at each side of the word on the key.
+    private var air: CGFloat = 2
     /// Build 32: delete while it slides to take words away: red, its symbol white.
     var isDestructive = false { didSet { if isDestructive != oldValue { updateColours() } } }
     /// Build 32: the space bar is the cursor pad: the key shows no letter or symbol (animatable).
@@ -32,6 +36,7 @@ final class KeyCapView: UIView {
         didSet {
             updateGlyphAlpha()
             icon.alpha = isBlank ? 0 : 1
+            emblem?.isLit = isBlank
         }
     }
 
@@ -64,8 +69,9 @@ final class KeyCapView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = bounds.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: -nudgeUp)
+        label.frame = bounds.insetBy(dx: air, dy: 0).offsetBy(dx: 0, dy: -nudgeUp)
         icon.frame = bounds
+        emblem?.frame = bounds
         if hint.text != nil {
             // About a quarter of the key's height: 10 pt on Apple's 45-pt keys, never under 9.
             let size = max(9, (bounds.height * 0.23).rounded())
@@ -79,6 +85,28 @@ final class KeyCapView: UIView {
         hint.text = text
         updateGlyphAlpha()
         setNeedsLayout()
+    }
+
+    /// Beta 55: the same place, an SF Symbol (return's smiley: hold it for the emoji).
+    func setHint(symbol: String) {
+        guard hint.text == nil else { return }
+        hint.attributedText = .symbol(symbol, size: 10)
+        updateColours()
+        updateGlyphAlpha()
+        setNeedsLayout()
+    }
+
+    /// Beta 49: the space bar's emblem.
+    func setEmblem(_ wanted: SpaceEmblem) {
+        guard kind == .space, wanted != emblem?.emblem ?? .plain else { return }
+        emblem?.removeFromSuperview()
+        emblem = nil
+        guard wanted != .plain else { return }
+        let made = SpaceEmblemView(wanted)
+        made.isLit = isBlank
+        made.frame = bounds
+        addSubview(made)
+        emblem = made
     }
 
     /// A letter, digit or symbol.
@@ -96,7 +124,8 @@ final class KeyCapView: UIView {
     }
 
     /// Words such as "123" or "Send".
-    func setTitle(_ text: String, font: UIFont) {
+    func setTitle(_ text: String, font: UIFont, air: CGFloat = 2) {
+        self.air = air
         icon.image = nil
         label.text = text
         label.font = font
@@ -109,7 +138,7 @@ final class KeyCapView: UIView {
         icon.image = UIImage(systemName: name, withConfiguration: KeyboardLook.symbolConfiguration)
     }
 
-    /// Beta 17: the look changed (Background Black on or off): colours worked out again.
+    /// Beta 17: the look changed (another Background): colours worked out again.
     func refreshColours() {
         updateColours()
         updateGlyphAlpha()
@@ -153,14 +182,16 @@ final class KeyCapView: UIView {
     }
 
     private func updateColours() {
+        // Beta 48: Black's caps are dark in Light Mode too, on iOS's light panel (`KeyboardLook.keysStyle`).
+        if overrideUserInterfaceStyle != KeyboardLook.keysStyle { overrideUserInterfaceStyle = KeyboardLook.keysStyle }
         if isDestructive {
             backgroundColor = .systemRed
             label.textColor = .white
             icon.tintColor = .white
             return
         }
-        let adaptiveHaloReturn = kind == .returnKey && KeyboardLook.lights == .halo && KeyboardLook.onAdaptiveRGB
-        if isAccent && !adaptiveHaloReturn {
+        let isHaloReturn = kind == .returnKey && KeyboardLook.lights == .halo   // like the other keys, in its ring
+        if isAccent && !isHaloReturn {
             backgroundColor = isPressed ? KeyboardLook.returnKey.withAlphaComponent(0.7) : KeyboardLook.returnKey
         } else if isPressed, !isCharacterKey {
             backgroundColor = KeyboardLook.keyPressed
@@ -193,7 +224,7 @@ final class KeyCapView: UIView {
         case .delete: return "delete"
         case .page(let page): return page == .letters ? "letters" : (page == .numbers ? "numbers" : "more symbols")
         case .globe: return "next keyboard"
-        case .emoji: return "emoji"
+        case .hide: return "hide keyboard"
         }
     }
 }
@@ -255,13 +286,17 @@ final class AccentMenuView: UIView {
     }
 
     func show(_ variants: [String], cells: [CGRect], selected: Int) {
+        let font = UIFont.systemFont(ofSize: 24, weight: .regular)
+        show(variants.map { NSAttributedString(string: $0, attributes: [.font: font]) }, cells: cells, selected: selected)
+    }
+
+    func show(_ variants: [NSAttributedString], cells: [CGRect], selected: Int) {
         labels.forEach { $0.removeFromSuperview() }
         guard let first = cells.first else { return }
         frame = cells.reduce(first) { $0.union($1) }
         labels = zip(variants, cells).map { variant, cell in
             let label = UILabel(frame: cell.offsetBy(dx: -frame.minX, dy: -frame.minY).insetBy(dx: 2, dy: 2))
-            label.text = variant
-            label.font = .systemFont(ofSize: 24, weight: .regular)
+            label.attributedText = variant
             label.textAlignment = .center
             label.layer.cornerRadius = 8
             label.layer.cornerCurve = .continuous
@@ -278,6 +313,14 @@ final class AccentMenuView: UIView {
             label.backgroundColor = position == index ? .systemBlue : .clear
             label.textColor = position == index ? .white : KeyboardLook.keyText
         }
+    }
+}
+
+extension NSAttributedString {
+    /// An SF Symbol as text, in the text's colour.
+    static func symbol(_ name: String, size: CGFloat) -> NSAttributedString {
+        let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
+        return NSAttributedString(attachment: NSTextAttachment(image: image?.withRenderingMode(.alwaysTemplate) ?? UIImage()))
     }
 }
 

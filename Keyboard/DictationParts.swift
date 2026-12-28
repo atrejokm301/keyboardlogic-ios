@@ -91,8 +91,12 @@ enum Paint {
         return { x, y in hypot(max(0, abs(x - middle.x) - straight), y - middle.y) - radius }
     }
 
+    /// How far in from the keyboard's sides the light under the glass comes up.
+    static let spillFade: Float = 40
+
     /// The light the glass (`pill`, in a keyboard `width` wide) throws on the keys under it: strongest at the glass, gone some
-    /// three `reach` further down. `colour` gets a share of the way across and gives the light there and its strength.
+    /// three `reach` further down, and gone at both sides (beta 48: it ended there in straight cuts, short of the end of iOS's panel).
+    /// `colour` gets a share of the way across and gives the light there and its strength.
     static func spill(from pill: CGRect, width: CGFloat, reach: CGFloat,
                       _ colour: (Float) -> (Tone, Float)) -> (picture: CGImage?, frame: CGRect) {
         let frame = CGRect(x: 0, y: pill.midY, width: width, height: pill.height / 2 + reach * 3.4)
@@ -101,7 +105,8 @@ enum Paint {
             let d = edge(x, y)
             guard d > -1 else { return .zero }
             let (tone, strength) = colour(x / wide)
-            return tone(strength * exp(-max(0, d) / Float(reach)) * ramp(0, lit, y) * ramp(high, high * 0.55, y))
+            return tone(strength * exp(-max(0, d) / Float(reach)) * ramp(0, lit, y) * ramp(high, high * 0.55, y)
+                        * ramp(0, spillFade, x) * ramp(wide, wide - spillFade, x))
         }, frame)
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Accented letters shown when a key is held. Spanish ones come first, so holding a vowel and letting
-/// go without moving types the Spanish accent (á, é, í, ó, ú); ñ is on n, ¿ on ?, ¡ on !.
+/// Accented letters shown when a key is held, the Spanish ones first (á, é, í, ó, ú); ñ is on n, ¿ on ?, ¡ on !.
+/// Where they stand beside a key's symbol: `HoldSymbols.menu`.
 public enum AccentVariants {
     private static let table: [String: [String]] = [
         "a": ["á", "à", "ä", "â", "ã", "å"],
@@ -21,10 +21,11 @@ public enum AccentVariants {
     }
 }
 
-/// Beta 24: every letter key offers a symbol when held, Gboard's map (the top row holds the digits
-/// 1–0), and shows it faintly in its corner. Keys with accents keep their Spanish letters first, so
-/// holding a vowel and letting go without moving still types á; the symbol comes right after them, one
-/// short slide away.
+/// Beta 24: every letter key offers a symbol when held, Gboard's map (the top row holds the digits 1–0), and shows it
+/// faintly in its corner. Below the top row, keys with accents keep their Spanish letters first: holding a or n and letting
+/// go without moving types á or ñ, the symbol one short slide away. Beta 51: on the top row the number comes first, é, ú, í
+/// and ó right after it. Beta 52: m has all ten, in two rows (`KeyboardLayout.variantCells`), the period over the key: `: -
+/// / & !` above, `¿ ? . , ;` below.
 public enum HoldSymbols {
     static let table: [String: [String]] = [
         "q": ["1"], "w": ["2"], "e": ["3"], "r": ["4"], "t": ["5"],
@@ -32,23 +33,28 @@ public enum HoldSymbols {
         "a": ["@"], "s": ["#"], "d": ["$"], "f": ["_"], "g": ["&"],
         "h": ["-"], "j": ["+"], "k": ["("], "l": [")"],
         "z": ["*"], "x": ["\""], "c": ["'"], "v": [":"], "b": [";"],
-        "n": ["!", "¡"], "m": ["?", "¿"],
+        "n": ["!", "¡"], "m": [".", ",", ";", "?", "¿", ":", "-", "/", "&", "!"],
     ]
 
     /// Spanish letters stay ahead of a key's symbol.
     private static let spanish: Set<String> = ["á", "é", "í", "ó", "ú", "ü", "ñ"]
 
-    /// The symbol drawn in the key's corner, nil for keys without one.
-    public static func hint(for keyID: String) -> String? { table[keyID]?.first }
+    private static let numberRow: Set<String> = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
+
+    /// The symbol drawn in the key's corner, nil for keys without one: what holding it gives. (A period alone is a speck that
+    /// says nothing: m shows two more of its marks.)
+    public static func hint(for keyID: String) -> String? { keyID == "m" ? ".,?" : table[keyID]?.first }
 
     /// What holding the key offers, in order: `[0]` is typed when the finger lets go without moving.
-    /// Its Spanish letters (in the case asked for), then its symbols, then its other accents: so a key
-    /// without a Spanish letter gives the symbol in its corner (c: ' then ç). Symbols are never uppercased.
+    /// On the top row its number, then its accents. Elsewhere its Spanish letters, then its symbols, then its other
+    /// accents: so a key without a Spanish letter gives the symbol in its corner too (c: ' then ç). Letters come in the
+    /// case asked for; symbols are never uppercased.
     public static func menu(for keyID: String, uppercase: Bool) -> [String] {
         let accents = AccentVariants.variants(for: keyID, uppercase: false)
         let symbols = table[keyID] ?? []
         let lead = accents.prefix { spanish.contains($0) }.count
         let cased = uppercase ? accents.map { $0.uppercased() } : accents
+        if numberRow.contains(keyID) { return symbols + cased }
         return Array(cased.prefix(lead)) + symbols + Array(cased.dropFirst(lead))
     }
 }

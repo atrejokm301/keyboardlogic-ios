@@ -35,9 +35,9 @@ public final class SettingsStore {
         public static let elevenLabsCleanup = "elevenLabsCleanup"
         /// Beta 13: the swipe line's look (`SwipeTrailLook`, rainbow when unset).
         public static let trailLook = "swipeTrailLook"
-        /// Beta 14: a pastel over the keys and the background (`KeyboardTint`, none when unset).
+        /// Beta 14: a pastel on the keys (`KeyboardTint`, none when unset).
         public static let keyTint = "keyboardTint"
-        /// Beta 17: the light on Background Black (`KeyboardLights`).
+        /// Beta 17: the light on Backgrounds RGB and Black (`KeyboardLights`).
         public static let keyLights = "keyboardLights"
         /// Beta 21: what reads a swipe (`SwipeEngine`, FUTO Swipe when unset).
         public static let swipeEngine = SwipeEngine.key
@@ -46,13 +46,27 @@ public final class SettingsStore {
         /// Beta 35: how much of a word must be swiped through for the words before to pick it (`SwipeEffort`,
         /// Balanced).
         public static let swipeEffort = SwipeEffort.key
+        /// Beta 56: a word may be swiped with both thumbs (on unless switched off).
+        public static let twoThumbs = "swipeTwoThumbs"
+        /// Beta 45: the sound the keys make (`KeySound`, off when unset), how loud (`KeySoundLevel`), and the volume they
+        /// follow (`KeySoundWay`; beta 45 saved it as a test's, and under that name it stays).
+        public static let keySound = "keySound"
+        public static let keySoundLevel = "keySoundLevel"
+        public static let keySoundWay = "keySoundWayTest"
+        /// Beta 49: what the middle of the space bar shows (`SpaceEmblem`, the lion when unset).
+        public static let spaceEmblem = "spaceEmblem"
+        /// Beta 51: how long a key is held for its symbols, and the space bar for the cursor (`HoldTime`, 600 ms when unset).
+        public static let holdTime = HoldTime.key
+        /// Beta 53: how much autocorrect changes by itself (`CorrectionLevel`, Default when unset).
+        public static let correctionLevel = CorrectionLevel.key
     }
 
     public static let keys = [Key.keySize, Key.backdrop, Key.autocorrect, Key.swipe, Key.trailShape, Key.slideLook,
                               Key.trailOpacity, Key.splitKeys, Key.nextWords, Key.learning, Key.haptics,
                               Key.keyTiming, Key.dictationEngine, Key.dictationLanguages,
                               Key.elevenLabsCleanup, Key.trailLook, Key.keyTint, Key.keyLights, Key.swipeEngine,
-                              Key.dictationLook, Key.swipeEffort]
+                              Key.dictationLook, Key.swipeEffort, Key.twoThumbs, Key.keySound, Key.keySoundLevel, Key.keySoundWay,
+                              Key.spaceEmblem, Key.holdTime, Key.correctionLevel]
     /// In the shared copy: the keyboard has copied its own settings over (once).
     static let copiedKey = "settingsCopiedFromKeyboard"
     /// In the keyboard's own copy: every setting as it was when the two copies last agreed (a setting missing

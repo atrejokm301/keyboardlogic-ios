@@ -238,11 +238,13 @@ struct ChipRow<Value: Hashable>: View {
     @Binding var selection: Value
     let title: (Value) -> String
     var note: String? = nil
+    /// As `ChipPicker`'s: off where the pick is heard or felt anyway.
+    var tick = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             Text(label)
-            ChipPicker(options: options, selection: $selection, title: title, spoken: { "\(label): \(title($0))" })
+            ChipPicker(options: options, selection: $selection, title: title, spoken: { "\(label): \(title($0))" }, tick: tick)
             if let note {
                 Text(note).font(.footnote).foregroundStyle(Theme.quietInk)
             }

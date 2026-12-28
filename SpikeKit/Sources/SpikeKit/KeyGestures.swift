@@ -6,9 +6,6 @@ import Foundation
 /// One step is one character as Swift counts them (an emoji, even a family of them, is one): measured on the
 /// iOS 27.2 simulator (`adjustTextPosition(byCharacterOffset: -1)` crossed 😀 and 👨‍👩‍👧 whole).
 public struct CursorDrag: Equatable, Sendable {
-    /// Held this long, the space bar turns into the cursor pad (Apple's is about half a second; the
-    /// accent menus open at 0.4 s, and a space while typing is never held this long).
-    public static let holdSeconds: TimeInterval = 0.45
     /// Finger travel for one character at a slow, careful pace (about a letter's width in a text field).
     public static let pointsPerCharacter = 9.0
 
@@ -143,6 +140,9 @@ public struct GestureCounts: Equatable, Sendable {
     public var cursorShownAtOnce = 0
     /// Held spaces that stayed typed: the field had changed since (another edit, another field).
     public var cursorSpacesKept = 0
+    /// Beta 51: taps on the space bar slower than the user's hold time: the cursor pad had opened, and the space was typed all
+    /// the same.
+    public var cursorTaps = 0
     /// Fingers that landed while the cursor pad was on (they type nothing).
     public var cursorOtherFingers = 0
     /// Cursor pads ended because iOS no longer had their finger down (its lift never reached the keys).
@@ -165,6 +165,7 @@ public struct GestureCounts: Equatable, Sendable {
             parts.append("space-bar cursor \(cursorPads)×: \(cursorMoves) moves, \(cursorCharacters) characters, "
                          + "\(cursorShownAtOnce) of \(cursorChecked) moves showed in the field at once"
                          + (cursorSpacesKept > 0 ? ", \(cursorSpacesKept) held spaces stayed typed" : "")
+                         + (cursorTaps > 0 ? ", \(cursorTaps) were slow taps that typed their space" : "")
                          + (cursorOtherFingers > 0 ? ", \(cursorOtherFingers) other fingers typed nothing" : "")
                          + (cursorLostEnds > 0 ? ", \(cursorLostEnds) ended with no lift seen" : ""))
         }

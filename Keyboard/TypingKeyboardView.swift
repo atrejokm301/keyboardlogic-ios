@@ -23,6 +23,8 @@ protocol TypingKeyboardHost: AnyObject {
     /// cursor pad. A keyboard can only move it sideways.
     func typingMoveCursor(by offset: Int)
     func typingSwitchToMicTest()
+    /// Beta 55: the hide key: the keyboard goes away, as when the app puts it away.
+    func typingHideKeyboard()
     /// Redesign beta: open the app on its Keyboard tab (the settings that left the keyboard's panel).
     func typingOpenApp()
     func typingPreferredHeightChanged()
@@ -99,7 +101,6 @@ final class TypingKeyboardView: UIView {
     /// Space and return end a word too; these do it as punctuation.
     private static let separators: Set<String> = [".", ",", "?", "!", ";", ":"]
     /// Apple's dictionaries are loaded and checked once per keyboard process, with fixed words (counts only).
-    private static var spellingProbed = false
     private static let noCalibrationText = "Off for this key size on this screen. Run the tap test (a few short sentences): "
         + "afterwards each tap is moved toward where you aim."
     /// The window's touch delays are reported once per keyboard process (counts only).
@@ -113,17 +114,17 @@ final class TypingKeyboardView: UIView {
     private let build: String
     private(set) var keySize: KeySize
     private var backdrop: KeyboardBackdrop
-    /// Beta 14: the pastel over the keys and the background, picked in the app (its name goes in the log).
+    /// Beta 14: the keys' pastel, picked in the app (its name goes in the log).
     let tint: KeyboardTint
-    /// Beta 17: the light on Background Black, picked in the app (its name goes in the log on Black).
+    /// Beta 17: the light on Backgrounds RGB and Black, picked in the app (its name goes in the log on those).
     let lights: KeyboardLights
-    /// Beta 17: Black's light over the keys (nil on the other backgrounds).
+    /// Beta 17: that light, over the keys (nil on None).
     private(set) var lightsView: KeyLightsView?
     /// Beta 17: settles the light a few seconds after the last touch.
     private var lightsSettle: DispatchWorkItem?
     /// Beta 17: how long the light keeps moving after a touch (or the keyboard opening).
     static let lightsAwake: TimeInterval = 4
-    /// The light in use: Black's, or nil.
+    /// The light in use: RGB's or Black's, or nil.
     var lightsInUse: KeyboardLights? { backdrop.hasLights ? lights : nil }
     private var hapticSettings: HapticSettings
     private var autocorrectOn: Bool
@@ -141,8 +142,17 @@ final class TypingKeyboardView: UIView {
     private var swipeEngine: SwipeEngine
     /// Beta 35: how much of a word must be swiped through for the words before to pick it (a setting, Balanced 85%).
     private var swipeEffort = SwipeEffort.standard
+    /// Beta 56: a word may be swiped with both thumbs (the user's setting; the neural reader only).
+    private var twoThumbsOn = true
     private var swipeNeural: SwipeNeural.Parts?
     private var ownTrie: (words: SwipeLexicon, trie: SwipeTrie)?
+    /// Beta 50: what the user's own typing says about single words (worked out from `learned` when the keyboard opens,
+    /// kept in memory only), and which language the user's last message leaned to: one number, kept for the next time a
+    /// keyboard opens.
+    private var swipeHabits = SwipeHabits.none
+    private var habitRuns = 0
+    private static let leanKey = "swipeLean"
+    private var swipeLean = SwipeLeanMemory()
     /// Build 34: after a space the bar guesses the next word, from the starter file (read once per
     /// process, mapped) and from what was typed before. What was learned is kept beside the personal
     /// dictionary, on this iPhone only; logs get counts only.
@@ -164,6 +174,10 @@ final class TypingKeyboardView: UIView {
     /// for other text (the cursor moved, a key was typed since) is dropped.
     private var nextShownFor: String?
     private let trail = SwipeTrailView()
+    /// Beta 56: the other thumb's line, made the first time two swipe at once; it looks as `trail` does.
+    private var otherTrail: SwipeTrailView?
+    /// Beta 56: a word being swiped with both thumbs, from when that's clear until no thumb is left on the keys.
+    private var thumbWord: ThumbWord?
     /// Build 32: the red behind delete while it slides, from the key to the finger (build 33: in several looks).
     private let slideBand = DeleteSlideView()
     /// Whether keys act the moment a finger lands or when it lifts.
@@ -183,7 +197,6 @@ final class TypingKeyboardView: UIView {
     private var compactHeight = false
     private var layout: KeyboardLayout?
     private var keyViews: [String: KeyCapView] = [:]
-    private var backgroundView: UIView?
     private let suggestionBar = SuggestionBarView()
     /// The tap test's bar (stop button, sentence, count) and its summary.
     private let testBar = UIStackView()
@@ -196,6 +209,9 @@ final class TypingKeyboardView: UIView {
     private let popup = KeyPopupView()
     private let accentMenu = AccentMenuView()
     private var globeButton: UIButton?
+    /// Beta 47: off. A globe key in the bottom row, where iOS shows none of its own (the Duo): it was too close to the emoji key.
+    /// The settings have the globe now (`openSettings`).
+    var globeAmongKeys = false
     private var tracked: [ObjectIdentifier: TrackedTouch] = [:]
     /// Beta 39: fingers iOS reports at the edge of a screen narrower than the keys, put back where they landed.
     private var movedLandings = MovedLandings()
@@ -208,15 +224,20 @@ final class TypingKeyboardView: UIView {
     private var hotKeysArmed: HotKeys?
     private var deleteTimer: Timer?
     private var lastSpaceAt: Date?
+    /// Beta 49: what the middle of the space bar shows, picked in the app.
+    private var spaceEmblem: SpaceEmblem
     /// The tap test in progress, and the layout it measures against.
     private var test: TapTestSession?
     private var testLayout: KeyboardLayout?
     /// What the key labels show now, so they're redrawn only when something changed.
     private var shownLabels: LabelState?
     private lazy var haptics = HapticPlayer(settings: hapticSettings, view: self)
+    /// Beta 45: the sound the keys make (off until the user picks one), as it was read when this keyboard opened, and what
+    /// plays it.
+    private var keySound: KeySoundSetup
+    private let sounds = KeySoundPlayer.shared
 
     // Typing help. All of it lives in memory and is cleared when the keyboard closes.
-    private let spelling: TextCheckerSpelling
     private var corrector: Autocorrector
     private var composing = ComposingSession()
     private var strip = SuggestionStrip.empty
@@ -303,7 +324,19 @@ final class TypingKeyboardView: UIView {
         let autocorrect: Bool
         /// Words put back after a correction: one more means the bar must be worked out again.
         let rejected: Set<String>
+        /// Beta 53: read at each word, so an open keyboard follows the app's choice.
+        let level: CorrectionLevel
     }
+
+    /// Beta 53: what the words before the one being typed say, kept while it's typed.
+    private struct WordsBefore {
+        let text: String?
+        /// What the last message leaned to: after a message of one word the text before is the same ("") and this isn't.
+        let message: Float
+        let lean: Float
+        let bonus: [String: Float]
+    }
+    private var wordsBefore: WordsBefore?
 
     private struct TrackedTouch {
         var key: LaidOutKey
@@ -338,12 +371,31 @@ final class TypingKeyboardView: UIView {
         /// The field showed the letter this key typed the moment it was typed, so it can also be told
         /// whether a swiped word arrived (a full field refuses it).
         var shownAtOnce = false
+        /// Beta 56: one of the fingers of `thumbWord`: it types nothing by itself. And the line it draws, once it slides.
+        var inThumbWord = false
+        var line: SwipeTrailView?
+        /// Beta 56: letters tapped by fingers that were down together with this one and have lifted: should this one start
+        /// swiping, they're the word's too ("the": t tapped, h-e slid by the other thumb).
+        var tappedBeside: [ThumbPart] = []
         /// Where the finger is now (build 32: the cursor pad starts from here).
         var latest: CGPoint?
         /// Beta 24: where the finger was when its key's hold timer started (drift is measured from here).
         var holdAnchor: CGPoint?
-        /// Build 32: the space bar was held down and is the cursor pad until this finger lifts.
+        /// Beta 51: when that hold time is over, where the finger rests and since when (`HoldTime.still`).
+        var holdDue: TimeInterval = 0
+        var restPoint: CGPoint
+        var restingSince: TimeInterval
+        /// Beta 51: the hold time it was given, and the touch's own times of landing and lifting (-1: not known): a lift the
+        /// keyboard hears of late, on a busy moment, still says how long the finger was down.
+        var holdTime: TimeInterval = 0
+        var touchedAt: TimeInterval = -1
+        var liftedAt: TimeInterval = -1
+        /// Beta 51: where the finger was when its symbols opened, and when the space bar became the cursor pad.
+        var menuAt: CGPoint?
+        var padAt: CGFloat = 0
+        /// Build 32: the space bar was held down and is the cursor pad until this finger lifts. Beta 51: it moved the cursor.
         var cursor: CursorDrag?
+        var cursorMoved = false
         /// Build 32, delete: the field's text before the cursor when the key landed, and the key's own edits
         /// since (its first delete and any repeats), so a slide can put back exactly what the press took.
         var pressBefore: String?
@@ -379,22 +431,22 @@ final class TypingKeyboardView: UIView {
         // Beta 17/29: no tint on RGB or Black, which have their light instead (`applyLook` sets these again on a change).
         KeyboardLook.tint = backdrop.hasLights ? .none : tint
         KeyboardLook.lights = backdrop.hasLights ? lights : nil
-        KeyboardLook.onAdaptiveRGB = backdrop == .rgb
+        KeyboardLook.keysAreBlack = backdrop == .black
+        spaceEmblem = SpaceEmblem.load(defaults.string(forKey: SettingsStore.Key.spaceEmblem))
         hapticSettings = HapticSettings.load(from: defaults)
+        keySound = KeySoundSetup.load(from: defaults)
         autocorrectOn = defaults.object(forKey: Self.autocorrectKey) as? Bool ?? true
         swipeOn = defaults.object(forKey: Self.swipeKey) as? Bool ?? true
         swipeEngine = SwipeEngine.load(defaults.string(forKey: SettingsStore.Key.swipeEngine))
         swipeEffort = SwipeEffort.load(defaults.string(forKey: SettingsStore.Key.swipeEffort))
+        twoThumbsOn = defaults.object(forKey: SettingsStore.Key.twoThumbs) as? Bool ?? true
         nextWordsOn = defaults.object(forKey: Self.nextWordsKey) as? Bool ?? true
         learningOn = defaults.object(forKey: Self.learningKey) as? Bool ?? true
         splitKeys = defaults.string(forKey: Self.splitKey).flatMap(SplitKeys.init(rawValue:)) ?? .off
         keyTiming = KeyTiming.load(from: defaults)
         // The tap habit is read at the first layout: it belongs to a key size and a keyboard width.
-        let spelling = TextCheckerSpelling()
-        self.spelling = spelling
-        // Real key positions arrive with the first layout.
-        corrector = Autocorrector(source: spelling,
-                                  keys: LetterKeys(metrics: .forSize(size, width: 440, compactHeight: false)))
+        // Real key positions arrive with the first layout, the dictionary once it's read (`loadDictionary`).
+        corrector = Autocorrector(dictionary: nil, keys: LetterKeys(metrics: .forSize(size, width: 440, compactHeight: false)))
         super.init(frame: .zero)
         rememberSplitSize(splitKeys)   // beta 38: the app may have changed it
         isMultipleTouchEnabled = true
@@ -445,9 +497,6 @@ final class TypingKeyboardView: UIView {
         addSubview(popup)
         addSubview(accentMenu)
         applyLook()
-        // Apple's word lists take about 0.4 s to load the first time (measured on the simulator). The
-        // probe loads them half a second after the keyboard opens, so the first word doesn't wait.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.probeSpellingOnce() }
     }
 
     required init?(coder: NSCoder) {
@@ -471,26 +520,38 @@ final class TypingKeyboardView: UIView {
     /// The typing screen is showing again: the keyboard opened, or it's back from the Mic Test.
     func willShow() {
         shows += 1
+        keySound = KeySoundSetup.load(from: settings.defaults)   // iOS may have made this keyboard before the last one's settings changed
+        sounds.use(keySound)
+        let emblem = SpaceEmblem.load(settings.defaults.string(forKey: SettingsStore.Key.spaceEmblem))   // the same
+        if emblem != spaceEmblem {
+            spaceEmblem = emblem
+            shownLabels = nil
+            refreshKeyLabels()
+        }
         lightsTouched()   // beta 17: the light moves as the keyboard opens, then settles
         isClosed = false
         setNeedsLayout()   // build 22: the screen may be another one since the last layout (the Duo opened or closed)
         fieldHidesTyping = false
         refreshMic()
+        // Beta 50: read each time: iOS may have made this keyboard before the last one closed.
+        swipeLean = SwipeLeanMemory(saved: UserDefaults.standard.float(forKey: Self.leanKey))
         hostTextChanged()
         refreshDictionary()
         loadSwipeWords()
-        loadWordFrequencies()
+        loadDictionary()
         loadNextWords()
         loadLearned()
     }
 
     /// Build 34: the next-word starter file, the first time guesses are on while the keyboard shows (beta 20:
-    /// or swiping, which weighs the words before a swipe with it).
+    /// or swiping, which weighs the words before a swipe with it; beta 53: or autocorrect, which does the same).
     private func loadNextWords() {
-        guard nextWordsOn || swipeOn, nextTable == nil else { return }
+        guard nextWordsOn || swipeOn || autocorrectOn, nextTable == nil else { return }
         NextWords.load { [weak self] table, note in
             guard let self else { return }
             self.nextTable = table
+            self.corrector.nextWords = table
+            self.stripKey = nil
             if let note { self.host?.typingNote(note + "; " + Self.memoryNote()) }
             self.scheduleSuggestionUpdate()
         }
@@ -530,6 +591,7 @@ final class TypingKeyboardView: UIView {
             self.learnedLoaded = true
             self.keptWords = read.keptWords
             self.stripKey = nil
+            self.refreshSwipeHabits()
             self.host?.typingNote("Learned words: " + note)
             self.scheduleSuggestionUpdate()
         }
@@ -584,6 +646,7 @@ final class TypingKeyboardView: UIView {
             guard let self else { return }
             self.swipeWords = words
             if let note { self.host?.typingNote(note + "; " + Self.memoryNote()) }
+            self.refreshSwipeHabits()
             self.loadSwipeNeural()
         }
     }
@@ -591,8 +654,8 @@ final class TypingKeyboardView: UIView {
     /// Beta 21: FUTO Swipe's parts, once the word list is read, when FUTO Swipe reads swipes. Until they're
     /// read (or if they can't be), the classic reader reads them.
     private func loadSwipeNeural() {
-        guard swipeEngine == .futo, swipeNeural == nil, let swipeWords else { return }
-        SwipeNeural.load(for: swipeWords) { [weak self] parts, note in
+        guard swipeOn, swipeEngine == .futo, swipeNeural == nil, let dictionary = corrector.dictionary else { return }
+        SwipeNeural.load(for: dictionary) { [weak self] parts, note in
             guard let self else { return }
             self.swipeNeural = parts
             if let note { self.host?.typingNote(note + "; " + Self.memoryNote()) }
@@ -609,33 +672,64 @@ final class TypingKeyboardView: UIView {
         return NeuralSwipeDecoder(sources: sources)
     }
 
-    /// Beta 10: autocorrect's step 2 (2026-12-14). How common words are comes from the
-    /// swipe word list, read even with swiping off (one mapped copy per keyboard process). The three step-2
-    /// switches go on together once the list is there, so the keyboard never runs a mix that wasn't
-    /// measured; without the list all three stay off, as in build 37.
-    private func loadWordFrequencies() {
-        guard corrector.frequencies == nil else { return }
-        SwipeWords.load { [weak self] words, note in
+    /// Beta 53: the keyboard's own dictionary, for the bar and autocorrect (Apple's until beta 52), swiping on or off: one mapped
+    /// copy per keyboard process. Until it's read, a moment after the keyboard opens, no word is changed. The neural reader
+    /// searches its tree, so it's read after it.
+    private func loadDictionary() {
+        guard corrector.dictionary == nil else { return }
+        KeyboardWords.load { [weak self] dictionary, note in
             guard let self else { return }
             if let note { self.host?.typingNote(note + "; " + Self.memoryNote()) }
-            guard let words, self.corrector.frequencies == nil else { return }
-            self.corrector.frequencies = words
-            self.corrector.fixesLastLetter = true
-            self.corrector.keepsTypedAccents = true
+            guard let dictionary, self.corrector.dictionary == nil else { return }
+            self.corrector.dictionary = dictionary
             self.stripKey = nil
             self.scheduleSuggestionUpdate()
-            // Once per keyboard process, as the word list's own line (each open builds a new typing screen).
-            if !Self.stepTwoNoted, let host = self.host {
-                Self.stepTwoNoted = true
-                host.typingNote("Autocorrect step 2 on: frequencies of \(words.wordCount) words, last letter, typed accents kept")
+            self.loadSwipeNeural()
+            if self.swipeWords == nil { self.refreshSwipeHabits() }   // with swiping off nothing else asks once the list is read
+        }
+    }
+
+    /// The user's own words as a list a swipe can type: only made while swiping is on. Beta 50: and the words the user
+    /// writes that no list has.
+    private func refreshSwipeOwn() {
+        let none = ownWords.words.isEmpty && swipeHabits.words.isEmpty
+        swipeOwn = swipeOn && !none ? SwipeLexicon.own(ownWords.words.map(\.text), habits: swipeHabits.words) : nil
+    }
+
+    /// Beta 50: what the user writes often, for the user's swipes (beta 53: and for autocorrect), once the word list and what
+    /// was learned are both read. Off the main thread (each of the user's words is looked up in the list); what the user types
+    /// from here on counts the next time it opens.
+    private func refreshSwipeHabits() {
+        habitRuns += 1   // a run still at work is for what the user had learned before (a word forgotten since, say)
+        guard swipeOn || autocorrectOn, learningOn, learnedLoaded, !learned.isEmpty,
+              let swipeWords = swipeWords ?? corrector.dictionary?.words else { return useSwipeHabits(.none) }
+        let learned = learned, run = habitRuns
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let habits = SwipeHabits(learned, day: LearnedWords.day(), lexicon: swipeWords)
+            DispatchQueue.main.async {
+                guard let self, run == self.habitRuns else { return }
+                self.useSwipeHabits(habits)
+                self.host?.typingNote("Swiping knows \(habits.gains.count) words written often and \(habits.words.count) no list has")
             }
         }
     }
-    private static var stepTwoNoted = false
 
-    /// The user's own words as a list a swipe can type: only made while swiping is on.
-    private func refreshSwipeOwn() {
-        swipeOwn = swipeOn && !ownWords.words.isEmpty ? SwipeLexicon.own(ownWords.words.map(\.text)) : nil
+    private func useSwipeHabits(_ habits: SwipeHabits) {
+        let hadWords = !swipeHabits.words.isEmpty
+        swipeHabits = habits
+        if hadWords || !habits.words.isEmpty { refreshSwipeOwn() }
+    }
+
+    /// Beta 50: the field shows something else: a message being written, sent, deleted, or another field's. Beta 53: for
+    /// autocorrect too, which weighs the language the same way.
+    private func followLean(_ context: String?) {
+        guard swipeOn || autocorrectOn, assistanceOn, !fieldHidesTyping else { return }
+        let isEmpty = (context ?? "").isEmpty && (host?.typingContextAfter ?? "").isEmpty
+        swipeLean.saw(context, isEmpty: isEmpty, field: host?.typingDocumentID, table: nextTable) { listedLanguages(of: $0) }
+    }
+
+    private func listedLanguages(of word: String) -> SwipeLanguages? {
+        (swipeWords ?? corrector.dictionary?.words)?.languages(of: word)
     }
 
     /// The dictionary may have been changed in the app since the keyboard was last shown.
@@ -674,12 +768,20 @@ final class TypingKeyboardView: UIView {
             lastSpaceAt = nil
             fieldHidesTyping = false
         }
+        followLean(context)
         composing.fieldChanged(textBefore: context)
         updateAutomaticCapitals()
         refreshKeyLabels()
         setNeedsLayout()
         scheduleSuggestionUpdate()
         requestLexiconOnce()
+    }
+
+    /// The keyboard is on screen (iOS also makes keyboards it never shows: those take none of its audio).
+    func didShow() {
+        sounds.show(self)
+        dictationMayType()
+        stopEdgeDelays()
     }
 
     /// The typing screen is going away (the keyboard closes, or the Mic Test opens): drop held keys,
@@ -689,6 +791,7 @@ final class TypingKeyboardView: UIView {
         dropDictationArt()   // beta 22: nothing left fading on a closed keyboard
         dropAllTouches()
         trail.clear()   // the line is a word's path: none of it is kept
+        otherTrail?.clear()
         if test != nil { finishTest(completed: false) }
         closeSettings()
         closeEmojiPanel()   // like Apple's keyboard, it opens on the letters
@@ -696,8 +799,8 @@ final class TypingKeyboardView: UIView {
         composing.clear()
         strip = .empty
         stripKey = nil
+        wordsBefore = nil
         suggestionBar.show(.empty)
-        spelling.forget()
         landings.close()
         stats.landingCounts = landings.counts
         landings.reset()
@@ -712,11 +815,17 @@ final class TypingKeyboardView: UIView {
         if let line = stats.swipes.line { host?.typingNote("Swipe typing (counts only): " + line) }
         if let line = stats.gestures.line { host?.typingNote(line) }
         if let line = stats.contactLine { host?.typingNote(line) }
+        for line in sounds.hide(self) { host?.typingNote(line) }
         // Build 34: the last word typed is learned if the field still ends with it (or it was sent), and
         // what was learned is saved (on this iPhone only, beside the personal dictionary).
-        let waiting = learning.closing(textBefore: host?.typingContextBefore)
+        let written = host?.typingContextBefore
+        let waiting = learning.closing(textBefore: written)
         if learningAllowed { learn(waiting) }
         saveLearned()
+        followLean(written)
+        swipeLean.end(table: nextTable) { listedLanguages(of: $0) }
+        if let lean = swipeLean.toKeep { UserDefaults.standard.set(lean, forKey: Self.leanKey) }
+        swipeLean = SwipeLeanMemory(saved: swipeLean.now)   // the words it was worked out from go
         if let line = stats.nextWords.line(store: learnedLoaded ? learned.summary : nil) { host?.typingNote(line) }
         stats = TypingStats()
         lastSpaceAt = nil
@@ -733,6 +842,7 @@ final class TypingKeyboardView: UIView {
         cancelDictation("the keyboard was let go")
         dropAllTouches()
         trail.clear()
+        otherTrail?.clear()
         isClosed = true
         settleLights()
     }
@@ -746,8 +856,13 @@ final class TypingKeyboardView: UIView {
         let left = ProcessMetrics.availableBytes().map { String(format: "%.1f MB left", ProcessMetrics.megabytes($0)) }
         host?.typingNote("Memory warning from iOS: " + ([used, left].compactMap { $0 }.joined(separator: ", "))
                          + (emojiPanel != nil ? "; emoji panel open, closing it" : "; emoji panel not open"))
+        sounds.rest()
         // Beta 13: the swipe line's look lets go of its small pictures; made again at the next swipe.
         if !trail.isDrawing { trail.dropArt() }
+        if otherTrail?.isDrawing == false {
+            otherTrail?.removeFromSuperview()
+            otherTrail = nil
+        }
         guard emojiPanel != nil else { return }
         stats.emojiClosedForMemory += 1
         closeEmojiPanel()
@@ -769,8 +884,8 @@ final class TypingKeyboardView: UIView {
         composing.clear()
         strip = .empty
         stripKey = nil
+        wordsBefore = nil
         suggestionBar.show(.empty)
-        spelling.forget()
         isClosed = true
         settleLights()
         return true
@@ -810,10 +925,13 @@ final class TypingKeyboardView: UIView {
         let vibration = feel.enabled
             ? String(format: "on (%@, %.0f%%, special keys %@)", feel.feel.title, feel.strength * 100, feel.specialKeys.title.lowercased())
             : "off"
-        return "Settings (with the counts above): vibration \(vibration), keys type \(keyTiming.title.lowercased()), "
-            + "swipe typing \(swipeOn ? "on" : "off"), autocorrect \(autocorrectOn ? "on" : "off"), "
+        let sound = keySound.sound == .off ? "off"
+            : "\(keySound.sound.rawValue) (\(keySound.level.rawValue), way \(keySound.way.rawValue))"
+        return "Settings (with the counts above): vibration \(vibration), key sound \(sound), keys type \(keyTiming.title.lowercased()), "
+            + "swipe typing \(swipeOn ? "on" : "off")\(swipeOn && twoThumbsOn && swipeEngine == .futo ? " with both thumbs" : ""), autocorrect "
+            + "\(autocorrectOn ? CorrectionLevel.load(settings.defaults.string(forKey: CorrectionLevel.key)).title.lowercased() : "off"), "
             + "tap fix \(calibration == nil ? "off" : "on"), key size \(keySize.rawValue), "
-            + "split keys \(splitKeys.title.lowercased()), "
+            + "split keys \(splitKeys.title.lowercased()), hold \(HoldTime.load(from: settings.defaults)) ms, "
             + "background \(backdrop.title.lowercased())"
     }
 
@@ -867,9 +985,6 @@ final class TypingKeyboardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if let backgroundView, backgroundView.frame != bounds {
-            backgroundView.frame = bounds
-        }
         settingsView?.frame = panelFrame
         emojiPanel?.frame = panelFrame
         trail.frame = bounds
@@ -887,7 +1002,7 @@ final class TypingKeyboardView: UIView {
         testBar.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: metrics.touchTop)
         dictationBar?.frame = suggestionBar.frame
         keyCover?.frame = CGRect(x: 0, y: metrics.touchTop, width: bounds.width, height: bounds.height - metrics.touchTop)
-        let globe = host?.typingShowsGlobe ?? false
+        let globe = globeAmongKeys && (host?.typingShowsGlobe ?? false)
         if layout?.metrics != metrics || layout?.page != page || layout?.showsGlobe != globe {
             let newLayout = KeyboardLayout(page: page, metrics: metrics, showsGlobe: globe)
             if notedMetrics != metrics {
@@ -1020,28 +1135,28 @@ final class TypingKeyboardView: UIView {
             case .character(let character):
                 view.setCharacter(capitals ? character.uppercased() : character, capitals: capitals)
             case .space:
-                break   // a plain bar, no "EN · ES" (build 10)
+                view.setEmblem(spaceEmblem)   // a plain bar, without "EN · ES" (build 10); beta 49: the emblem
             case .returnKey:
                 if state.returnType == .default {
                     // Beta 15: with a tint, the plain return key is solid in its accent too; without one, Apple's
                     // grey key as before.
-                    view.isAccent = KeyboardLook.tint != .none || KeyboardLook.lights != nil   // beta 17: solid on Black
+                    view.isAccent = KeyboardLook.tint != .none || KeyboardLook.lights != nil   // beta 17: solid under a light
                     view.setSymbol("return.left")
                     view.accessibilityLabel = "return"
                 } else {
                     view.isAccent = true
                     let title = Self.returnTitle(state.returnType)
-                    // Return is Apple's width again since build 11 (102 pt on an iPhone 17 Pro Max): a
-                    // word that would still shrink below 85% shows as its symbol instead. VoiceOver says
-                    // the word.
-                    let width = (title as NSString).size(withAttributes: [.font: KeyboardLook.returnFont]).width
-                    if width * 0.85 > key.frame.width - 4 {
+                    // A word that would shrink below 85% shows as its symbol instead (beta 47). VoiceOver says the word.
+                    let width = (title as NSString).size(withAttributes: [.font: KeyboardLook.returnFont]).width, air: CGFloat = 5
+                    if width * 0.85 > key.frame.width - 2 * air {
                         view.setSymbol(Self.returnSymbol(state.returnType))
                     } else {
-                        view.setTitle(title, font: KeyboardLook.returnFont)
+                        view.setTitle(title, font: KeyboardLook.returnFont, air: air)
                     }
                     view.accessibilityLabel = title
                 }
+                view.setHint(symbol: KeyboardLook.emojiSymbol)   // beta 55: held, it opens the emoji
+                view.accessibilityHint = "Hold for emoji"
             case .shift:
                 view.setSymbol(shiftSymbol)
                 view.setSpokenState(shift.mode == .locked ? "caps lock" : (shift.isUppercase ? "on" : nil))
@@ -1051,8 +1166,8 @@ final class TypingKeyboardView: UIView {
                 view.setTitle(target == .letters ? "ABC" : (target == .numbers ? "123" : "#+="), font: KeyboardLook.pageFont)
             case .globe:
                 view.setSymbol("globe")
-            case .emoji:
-                view.setSymbol("face.smiling.inverse")   // Apple's filled smiley
+            case .hide:
+                view.setSymbol(KeyboardLook.hideSymbol)
             }
         }
         refreshLights()   // beta 17: Breathe (and Spectrum, beta 19) draw the letters, which may have changed
@@ -1173,6 +1288,7 @@ final class TypingKeyboardView: UIView {
             let down = Set(all.filter { $0.phase != .ended && $0.phase != .cancelled }.map(ObjectIdentifier.init))
             for (id, held) in tracked where held.cursor != nil && !down.contains(id) {
                 stats.gestures.cursorLostEnds += 1
+                endPadWithoutLift(id)
                 drop(id)
             }
         }
@@ -1229,9 +1345,14 @@ final class TypingKeyboardView: UIView {
         }
         // Build 32: while the space bar is the cursor pad, other fingers type nothing (on Apple's keyboard a
         // second finger selects text, which a keyboard can't do).
-        if tracked.values.contains(where: { $0.cursor != nil }) {
-            stats.gestures.cursorOtherFingers += 1
-            return
+        if let (pad, held) = tracked.first(where: { $0.value.cursor != nil }) {
+            // Beta 51: with a short hold time this may be the next letter, landing before the space's own finger lifts. (On a
+            // key, that is: a palm on the bar isn't.)
+            guard isTapSoFar(held), layout?.key(touched: raw, aimed: aimed(raw)) != nil else {
+                stats.gestures.cursorOtherFingers += 1
+                return
+            }
+            commit(pad)
         }
         // A finger landing next to a held delete ends its slide where it is (the words stay gone) and keeps it
         // from starting one.
@@ -1256,8 +1377,21 @@ final class TypingKeyboardView: UIView {
         }
         // Delete repeats only while it's the last key down.
         if first.kind != .delete { stopDeleteRepeat() }
-        if first.kind != .shift {
-            finishHeldFingers()
+        if thumbWord != nil, first.kind != .shift {
+            if first.isCharacter {
+                // Beta 56: the word's other thumb, or a third finger (a palm), which does nothing.
+                if tracked.values.filter({ $0.inThumbWord }).count < 2, (thumbWord?.parts.count ?? 0) < ThumbWord.mostParts {
+                    track(id, key: first, down: raw, aimed: point, landedAt: landedAt, touchedAt: touchedAt)
+                }
+                return
+            }
+            finishThumbWord()   // space, delete, a mark: the word goes in first
+        }
+        // Beta 56: a second thumb on a letter leaves the first one be: they may be swiping a word together.
+        if first.kind != .shift, !mayShareWord(with: first, touchedAt: touchedAt) {
+            finishHeldFingers(nextTouchedAt: touchedAt)
+        } else if first.isCharacter, tracked.values.contains(where: { $0.swipe?.isSwipe == true }) {
+            beginThumbWord()
         }
         // That can switch pages (a held space after a number, or 123/ABC): find the key again.
         guard let key = layout?.key(touched: raw, aimed: point) else {
@@ -1288,17 +1422,35 @@ final class TypingKeyboardView: UIView {
     private func track(_ id: ObjectIdentifier, key: LaidOutKey, down: CGPoint, aimed point: CGPoint,
                        landedAt: TimeInterval, touchedAt: TimeInterval = -1) {
         touchCount += 1
-        var touch = TrackedTouch(key: key, down: down, point: point, order: touchCount, landedAt: landedAt)
+        var touch = TrackedTouch(key: key, down: down, point: point, order: touchCount, landedAt: landedAt, restPoint: down,
+                                 restingSince: landedAt, touchedAt: touchedAt)
         // A finger alone on a letter may turn out to be swiping (shift may be held with it).
-        if canSwipe, key.isCharacter, let swipeFrame, tracked.values.allSatisfy({ $0.key.kind == .shift }) {
+        // Beta 56: or with one other finger that was left be (`mayShareWord`).
+        if canSwipe, key.isCharacter, let swipeFrame, tracked.values.allSatisfy({ $0.key.kind == .shift || $0.swipe?.isOver == false }) {
             touch.swipe = SwipeTrack(start: swipeFrame.keyPoint(point), time: touchedAt)
+        }
+        if thumbWord != nil, key.isCharacter {   // (not shift: it stays shift)
+            touch.inThumbWord = true
+            tracked[id] = touch
+            sound(KeySoundRole(key.kind))
+            keyViews[key.id]?.isPressed = true
+            haptics.play(specialKey: false)
+            haptics.prepare()
+            return
         }
         tracked[id] = touch
         // Beta 19, Ripple: a ring runs out from the key pressed (wherever its pop-up would show, the test too).
         if let frame = keyViews[key.id]?.frame { lightsView?.ripple(around: frame) }
+        sound(KeySoundRole(key.kind))   // with the haptic, as the finger lands (a swipe's own comes once it slides: `fingerMoved`)
         haptics.play(specialKey: !key.isCharacter)
         keyDown(key, touch: id)
         haptics.prepare()
+    }
+
+    /// Beta 45: a key's sound, or a swipe's. None while the keyboard closes: a touch can still land then, and the sounds were let go
+    /// already.
+    private func sound(_ role: KeySoundRole) {
+        if hiddenAtShow != shows { sounds.play(role) }
     }
 
     /// Swiping is possible here: the switch is on, the letters are showing, the words are read, and the
@@ -1311,19 +1463,33 @@ final class TypingKeyboardView: UIView {
 
     /// A new finger (delete too), or the split button (beta 38), finishes what other fingers still hold (rollover), in
     /// the order they came down: a key waiting for its lift types now, and a finger choosing an accent types its accent.
-    private func finishHeldFingers() {
+    /// `nextTouchedAt`: the new finger's own time of landing (-1: not known).
+    private func finishHeldFingers(nextTouchedAt: TimeInterval = -1) {
+        if thumbWord != nil { finishThumbWord() }   // beta 56: the split button, mid-word
         for other in heldInOrder() {
             guard let held = tracked[other], held.key.kind != .shift, held.key.kind != .delete else { continue }
             // A swipe is one finger alone: a second one ends it, and its key did what a tap does.
             if held.swipe?.isSwipe == true {
                 stats.swipes.interrupted += 1
-                trail.end()
+                held.line?.end()
             }
             tracked[other]?.swipe?.end()
-            // The emoji key opens its panel only when its own finger lifts: a second finger cancels it.
-            if held.key.kind == .emoji {
+            // The hide key acts only when its own finger lifts, and so does return once it shows the emoji: a second finger
+            // cancels both.
+            if held.key.kind == .hide {
                 drop(other)
-                stats.emojiKeyCancelled += 1
+                stats.hideKeyCancelled += 1
+            } else if held.key.kind == .returnKey, !held.variants.isEmpty {
+                if held.touchedAt >= 0, nextTouchedAt >= 0, nextTouchedAt - held.touchedAt < held.holdTime {
+                    // A quick return all along: the keyboard was busy, and the emoji showed before it heard of the next finger.
+                    tracked[other]?.variants = []
+                    accentMenu.isHidden = true
+                    stats.tapsHeardLate += 1
+                    commit(other)
+                } else {
+                    drop(other)
+                    stats.returnHoldsLetGo += 1
+                }
             } else {
                 commit(other)
             }
@@ -1345,6 +1511,10 @@ final class TypingKeyboardView: UIView {
     private func fingerMoved(_ id: ObjectIdentifier, to raw: CGPoint, at time: TimeInterval = -1) {
         guard let layout, var held = tracked[id] else { return }
         held.latest = raw
+        if hypot(raw.x - held.restPoint.x, raw.y - held.restPoint.y) > HoldTime.still * layout.metrics.pitch {
+            held.restPoint = raw
+            held.restingSince = ProcessInfo.processInfo.systemUptime
+        }
         tracked[id] = held
         // Build 32: the space bar's cursor pad, and delete's slide.
         if held.cursor != nil { return moveCursor(id, to: raw) }
@@ -1357,24 +1527,37 @@ final class TypingKeyboardView: UIView {
             held.swipe = track
             if became {
                 let alone = !tracked.contains { $0.key != id && $0.value.key.kind != .shift }
-                if alone, held.variants.isEmpty {
+                // Beta 56: the other thumb is down too, or tapped its letter just now while this one was: one word.
+                // (Not when the other one has its symbols open, nor when what was tapped beside it was a while ago or more than a
+                // couple of letters: that's typing, with a finger left on the glass. Then nothing typed is touched.)
+                if ThumbPart.isTyping(held.tappedBeside, at: time) { held.tappedBeside = [] }
+                if thumbWord == nil, twoThumbsReady, tracked.values.allSatisfy({ $0.variants.isEmpty }), !alone || !held.tappedBeside.isEmpty {
+                    tracked[id] = held
+                    beginThumbWord()
+                    held = tracked[id] ?? held
+                }
+                if alone || held.inThumbWord, held.variants.isEmpty {
                     // From here on this finger writes a word: no accent menu, no key pop-up.
                     if longPress?.touch == id {
                         longPress?.timer.invalidate()
                         longPress = nil
                     }
                     popup.isHidden = true
-                    trail.begin(from: held.down, to: raw)
+                    held.line = lineToDraw()
+                    held.line?.begin(from: held.down, to: raw)
+                    // Beta 46: with the line's first light. A finger that lands can still be a tap: this is the first moment
+                    // anything knows it's a swipe.
+                    sound(.swipe)
                     held.swipeField = host?.typingDocumentID
-                    stats.swipes.started += 1
+                    stats.swipes.start(after: ProcessInfo.processInfo.systemUptime - held.landedAt)
                 } else {
                     held.swipe?.end()
                 }
             }
             if held.swipe?.isSwipe == true {
                 held.swiped = true
-                trail.add(raw)
-                if held.key.isCharacter, !held.actedOnTouch {
+                held.line?.add(raw)
+                if held.key.isCharacter, !held.actedOnTouch, !held.inThumbWord {
                     // Waiting for the lift: should no word fit, the key under the finger is typed, as
                     // sliding to a neighbour always did (no pop-up and no accent menu while swiping).
                     let point = aimed(raw)
@@ -1387,6 +1570,10 @@ final class TypingKeyboardView: UIView {
                 return
             }
         }
+        if held.inThumbWord {
+            tracked[id] = held
+            return
+        }
         let m = layout.metrics
         if held.variants.isEmpty, !held.slidFar,
            abs(raw.x - held.down.x) > 1.5 * m.pitch || abs(raw.y - held.down.y) > m.keyHeight + m.rowGap {
@@ -1398,11 +1585,16 @@ final class TypingKeyboardView: UIView {
             held.crossed = true
         }
         if !held.variants.isEmpty {
-            // The accent under the finger itself.
+            // The accent under the finger itself. Beta 51: once it has left the spot where they opened; until then the first
+            // stays picked, wherever on its key the finger is (e held at its right edge gave é for the 3).
+            if held.selected == 0, let menuAt = held.menuAt, hypot(raw.x - menuAt.x, raw.y - menuAt.y) < Self.holdSlop * m.pitch {
+                tracked[id] = held
+                return
+            }
             // Beta 24: well away from the menu, none (every letter has a menu now: one opened by mistake can
             // be let go, and the letter stays).
             let index = Self.awayFromMenu(raw, cells: held.cells, key: held.key.frame, metrics: m)
-                ? -1 : KeyboardLayout.variantIndex(at: raw.x, cells: held.cells) ?? held.selected
+                ? -1 : KeyboardLayout.variantIndex(at: raw, openedAt: held.menuAt ?? held.down, cells: held.cells) ?? held.selected
             if index != held.selected {
                 held.selected = index
                 accentMenu.select(index)
@@ -1414,9 +1606,10 @@ final class TypingKeyboardView: UIView {
                 // A key that typed on touch keeps its letter.
                 held.key = now
                 held.point = point
+                tracked[id] = held
                 showPopup(for: now)
                 scheduleAccentMenu(for: now, touch: id)
-                held.holdAnchor = raw   // the new key's timer: drift counts from here (this copy is saved below)
+                held = tracked[id] ?? held   // with the new key's hold time and where drift counts from
             }
         }
         tracked[id] = held
@@ -1426,11 +1619,13 @@ final class TypingKeyboardView: UIView {
         let now = ProcessInfo.processInfo.systemUptime
         touches.forEach {
             place($0, wherever: true)
-            fingerUp(ObjectIdentifier($0), at: now)
+            fingerUp(ObjectIdentifier($0), at: now, lifted: $0.timestamp)
         }
     }
 
-    private func fingerUp(_ id: ObjectIdentifier, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    /// `lifted`: the touch's own time (beta 51; -1 for the simulator checks' fingers).
+    private func fingerUp(_ id: ObjectIdentifier, at now: TimeInterval = ProcessInfo.processInfo.systemUptime, lifted: TimeInterval = -1) {
+        tracked[id]?.liftedAt = lifted
         // A real tap lasts 50 ms or more: a lift right behind the landing means iOS held the touch back.
         if let held = tracked[id], now - held.landedAt < 0.008 { stats.heldBack += 1 }
         commit(id)
@@ -1449,6 +1644,7 @@ final class TypingKeyboardView: UIView {
     private func fingerCancelled(_ id: ObjectIdentifier) {
         unplaced[id] = nil
         guard let held = tracked[id] else { return }
+        endPadWithoutLift(id)
         drop(id)
         if held.actedOnTouch { stats.cancelledAfterActing += 1 }
     }
@@ -1587,7 +1783,10 @@ final class TypingKeyboardView: UIView {
                 stats.actedOnTouch += 1
                 setPage(target)
             }
-        case .returnKey, .emoji:
+        case .returnKey:
+            keyViews[key.id]?.isPressed = true
+            scheduleEmojiBubble(touch: id)
+        case .hide:
             keyViews[key.id]?.isPressed = true
         case .globe:
             break
@@ -1633,7 +1832,7 @@ final class TypingKeyboardView: UIView {
     /// field, the last 40 characters before the cursor unchanged). Otherwise the letter stays as typed.
     private func swapInAccent(_ accent: String, for typed: TypedOnTouch) {
         // Beta 24: right after a swiped word the key put a space in before its letter. A mark that closes a
-        // word (? ! : ; ) ' ") goes right after the word, as from the numbers page, so that space goes too;
+        // word (. , ? ! : ; ) ' " /) goes right after the word, as from the numbers page, so that space goes too;
         // a digit, @, an opening " or an accent keeps it.
         // A " closes when the text before it has an odd number of them, else it opens (and keeps the space).
         let quoteCloses = accent == "\"" && (host?.typingContextBefore ?? "").filter { $0 == "\"" }.count % 2 == 1
@@ -1724,6 +1923,7 @@ final class TypingKeyboardView: UIView {
             stats.hotKeys.unassigned += 1
             return
         }
+        sound(.letter)
         haptics.play(specialKey: false)
         switch key.action {
         case .text(let text):
@@ -1766,7 +1966,8 @@ final class TypingKeyboardView: UIView {
         afterEdit()
     }
 
-    private static let closingMarks: Set<String> = [")", "'"]
+    /// (Beta 52: and "/", which joins two words, as from the numbers page.)
+    private static let closingMarks: Set<String> = [")", "'", "/"]
     /// Beta 24: how far (in keys) a finger may drift and still be holding its key.
     static let holdSlop: CGFloat = 0.35
 
@@ -1785,7 +1986,31 @@ final class TypingKeyboardView: UIView {
     }
 
     private func commit(_ id: ObjectIdentifier) {
-        guard let held = tracked.removeValue(forKey: id) else { return }
+        guard var held = tracked.removeValue(forKey: id) else { return }
+        if held.inThumbWord {
+            release(held, touch: id)
+            thumbWord?.parts.append(ThumbPart(held))
+            if !tracked.values.contains(where: \.inThumbWord) { typeThumbWord() }
+            return
+        }
+        passToOtherThumb(held)
+        if !held.variants.isEmpty, held.selected == 0, held.touchedAt >= 0, held.liftedAt >= 0, held.liftedAt - held.touchedAt < held.holdTime {
+            // Beta 51: a tap all along: the keyboard was busy, and its symbols opened before it heard of the lift.
+            held.variants = []
+            accentMenu.isHidden = true
+            stats.tapsHeardLate += 1
+        }
+        if held.cursor != nil, !held.cursorMoved {
+            if isTapSoFar(held) {
+                // Beta 51: a tap after all, a little slower than the user's hold time: it types its
+                // space.
+                held.cursor = nil
+                setKeysBlank(false)
+                stats.gestures.cursorTaps += 1
+            } else {
+                takeBackHeldSpace(&held)
+            }
+        }
         release(held, touch: id)
         if test != nil { return recordTestTap(hit: held.key, at: held.down) }
         // Build 32: a space bar that became the cursor pad types nothing when it lifts (also where the space
@@ -1816,15 +2041,23 @@ final class TypingKeyboardView: UIView {
         case .space:
             typeSpace()
         case .returnKey:
+            // Beta 55: held until the emoji showed: lifting opens them, or nothing if the finger slid away. Never a return.
+            guard held.variants.isEmpty else {
+                if held.selected == 0 { openEmojiPanel() } else { stats.returnHoldsLetGo += 1 }
+                return
+            }
+            // (Beta 47: a finger that slid more than a key away changed its mind.)
+            guard !held.slidFar else { return stats.returnKeySlidAway += 1 }
             endWord(with: "\n")
             lastSpaceAt = nil
             shift.didEdit()
             afterEdit()
         case .page(let target):
             setPage(target)
-        case .emoji:
-            // A finger that slid more than a key away changed its mind.
-            if held.slidFar { stats.emojiKeySlidAway += 1 } else { openEmojiPanel() }
+        case .hide:
+            guard !held.slidFar else { return stats.hideKeySlidAway += 1 }
+            stats.hideKeyUsed += 1
+            host?.typingHideKeyboard()
         case .shift, .delete, .globe:
             break
         }
@@ -1833,11 +2066,21 @@ final class TypingKeyboardView: UIView {
     private func drop(_ id: ObjectIdentifier) {
         guard let held = tracked.removeValue(forKey: id) else { return }
         release(held, touch: id)
+        // Beta 56: iOS took a thumb away: no word. What was typed on landing stays, and the other thumb is a tap.
+        if held.inThumbWord, thumbWord != nil {
+            thumbWord = nil
+            for other in Array(tracked.keys) where tracked[other]?.inThumbWord == true {
+                tracked[other]?.line?.end()
+                tracked[other]?.swipe?.end()
+                tracked[other]?.inThumbWord = false
+            }
+        }
     }
 
     private func dropAllTouches() {
         disarmHotKeys()
         unplaced = [:]
+        thumbWord = nil   // beta 56
         heldInOrder().forEach { drop($0) }
         slideBand.clear()   // beta 44: no finish left playing, with its words, on keys that change or a keyboard that closes
         longPress?.timer.invalidate()
@@ -1848,7 +2091,7 @@ final class TypingKeyboardView: UIView {
     }
 
     private func release(_ held: TrackedTouch, touch id: ObjectIdentifier) {
-        if held.swipe?.isSwipe == true { trail.end() }
+        if held.swipe?.isSwipe == true { held.line?.end() }
         // Build 32: every way a finger goes (lift, iOS cancelling it, the keyboard closing) ends these.
         if held.cursor != nil { endCursor() }
         if held.sliding { endSlide(held) }
@@ -1869,7 +2112,8 @@ final class TypingKeyboardView: UIView {
             longPress = nil
         }
         if !held.variants.isEmpty { accentMenu.isHidden = true }
-        if !tracked.values.contains(where: { $0.key.isCharacter }) { popup.isHidden = true }
+        // Beta 56: the pop-up is the last finger's; an earlier one may still be down.
+        if !tracked.values.contains(where: { $0.key.isCharacter && $0.order > held.order }) { popup.isHidden = true }
     }
 
     private func setPage(_ newPage: KeyboardPage) {
@@ -1964,35 +2208,58 @@ final class TypingKeyboardView: UIView {
         let edits = composing.separator(separator, correction: correction, textBefore: context)
         if !word.isEmpty { stats.words += 1 }
         if let correction, correction != word {
-            if edits.count > 1 { stats.corrected += 1 } else { stats.notReplaced += 1 }
+            if edits.count > 1 {
+                stats.corrected += 1
+                stats.fixes.made(.of(word, correction, isShortcut: corrector.lexicon.replacements[word.lowercased()] != nil))
+            } else {
+                stats.notReplaced += 1
+            }
         }
         apply(edits)
-        noteWordEnded(context.map { SwipeText.text($0, after: edits) })
+        let now = context.map { SwipeText.text($0, after: edits) }
+        // Two words went in for one ("hola como"): each ends in its turn, so both are learned, and the word before them.
+        if let correction, correction != word, edits.count > 1, corrector.lexicon.replacements[word.lowercased()] == nil,
+           let space = correction.firstIndex(of: " "), let now {
+            noteWordEnded(String(now.dropLast(correction[space...].dropFirst().count + separator.count)))
+            learning.typedWord()
+        }
+        noteWordEnded(now)
     }
 
     private func deleteOnce(isRepeat: Bool) {
         learning.deleted()
+        /// Beta 45: what a held delete still has to go through (nil: nothing, or a field that doesn't show its text).
+        var before: String?
         if assistanceOn, !isRepeat, let swiped = swipeShowing() {
             // Delete right after a swipe takes the whole word away, and (beta 20) a swipe at that spot again
             // won't give it first.
             apply([.deleteBackward(swiped.word.count)])
             if composing.swipeDeleted(swiped, editCount: editCount) { stats.swipes.deletedAgain += 1 }
             stats.swipes.deleted += 1
+            stats.swipes.turnedDown(swiped.languages)
+            if swiped.byThumbs { stats.swipes.thumbTurnedDown += 1 }
             if swiped.byContext { stats.swipes.contextDeleted += 1 }
         } else if assistanceOn {
             let context = host?.typingContextBefore
+            before = context
             syncComposing(context)
             let undoing = !isRepeat && composing.canUndoCorrection
             let edits = composing.delete(isRepeat: isRepeat, textBefore: context)
             if undoing, edits.count > 1 {
                 stats.undone += 1
+                stats.fixes.undoneLast()
                 noteKept(composing.word)   // the word as the user typed it, back in the field
             }
             apply(edits)
         } else {
+            if isRepeat { before = host?.typingContextBefore }
             deleteBackwardOnce()
         }
-        if isRepeat, hapticSettings.deleteRepeatTaps { haptics.play(specialKey: true) }
+        if isRepeat {
+            // A tick for each letter that goes: none in a field that's empty already.
+            if before.map({ !$0.isEmpty }) ?? fieldHidesTyping { sound(.again) }
+            if hapticSettings.deleteRepeatTaps { haptics.play(specialKey: true) }
+        }
         lastSpaceAt = nil
         shift.didEdit()
         // While delete repeats, the bar waits until it's let go.
@@ -2063,6 +2330,7 @@ final class TypingKeyboardView: UIView {
             learnedChanges += 1
             saveLearned()
         }
+        refreshSwipeHabits()
         scheduleSuggestionUpdate()
     }
 
@@ -2079,8 +2347,12 @@ final class TypingKeyboardView: UIView {
     /// A swiping finger lifted. True if a word was typed; false if none fitted (or the letter the key
     /// typed when the finger landed couldn't be taken back safely), and then the key has done, or does,
     /// exactly what a tap would. Nothing about the path or the word is logged: counts and a time only.
-    private func typeSwipe(_ held: TrackedTouch) -> Bool {
+    /// Beta 56: `parts` when both thumbs swiped it, in the order they landed (`held` is the first of them).
+    private func typeSwipe(_ held: TrackedTouch, parts: [ThumbPart] = []) -> Bool {
         guard let track = held.swipe, let swipeWords else { return false }
+        // What the fingers' keys typed as they landed, before anything showed they were swiping.
+        let landed = parts.isEmpty ? [held.typed].compactMap { $0 } : parts.compactMap(\.typed)
+        let landedText = landed.map(\.text).joined()
         // Asked again at the lift: the field may have changed under the finger (a password field now).
         guard canSwipe, host?.typingDocumentID == held.swipeField else {
             stats.swipes.unread += 1
@@ -2088,8 +2360,11 @@ final class TypingKeyboardView: UIView {
         }
         var context = host?.typingContextBefore
         // What was before the finger landed says which language is being written.
-        let written = held.typed.map { String((context ?? "").dropLast($0.text.count)) } ?? context
-        let prefer = SwipeContext.language(before: written) { swipeWords.languages(of: $0) }
+        let written = landed.isEmpty ? context : String((context ?? "").dropLast(landedText.count))
+        // Beta 50: as a leaning, from what the last message was in and how much commoner each word is in one language.
+        let lean = swipeLean.lean(before: written, table: nextTable) { swipeWords.languages(of: $0) }
+        let prefer = abs(lean) < SwipeLean.clear ? nil : SwipeLean.language(lean)
+        let habits = swipeHabits.gains
         let began = CACurrentMediaTime()
         // Beta 20: the words before say which word is meant ("yo" + the path of creo/creó: creo), and a word
         // just swiped at this spot and deleted isn't given first again. `spot`: the text the word will
@@ -2098,7 +2373,19 @@ final class TypingKeyboardView: UIView {
         let demoted = composing.deletedSwipes.demoted(before: spot, field: host?.typingDocumentID, editCount: editCount)
         // Beta 21: FUTO Swipe reads the path when it's picked and ready; otherwise the classic reader.
         var neural: (parts: SwipeNeural.Parts, emissions: [Float])?
-        if swipeEngine == .futo {
+        // Beta 56: each thumb's stroke read by itself.
+        var strokes: [ThumbStroke] = []
+        if !parts.isEmpty {
+            guard let reader = swipeNeural, reader.words === swipeWords,
+                  let read = Self.read(parts, with: reader.network, keys: swipeWords.keys) else {
+                stats.swipes.networkFailed += 1
+                stats.swipes.unread += 1
+                return false
+            }
+            strokes = read
+            neural = (reader, [])
+            stats.swipes.byNetwork += 1
+        } else if swipeEngine == .futo {
             if let parts = swipeNeural, parts.words === swipeWords {
                 if let emissions = parts.network.emissions(track.timed) {
                     neural = (parts, emissions)
@@ -2118,20 +2405,29 @@ final class TypingKeyboardView: UIView {
             bonus = swipeContextBonus(before: spot, prefer: prefer, settings: NeuralSwipeSettings.context)
             // One search gives both: the words with the words before counted, and the swiped line's best without
             // them.
-            let read = neuralDecoder(neural.parts).decodeWithOwn(emissions: neural.emissions, frames: SwipeNetwork.frames,
-                                                                 prefer: prefer, limit: 6, bonus: bonus, demoted: demoted)
+            let read = strokes.isEmpty
+                ? neuralDecoder(neural.parts).decodeWithOwn(emissions: neural.emissions, frames: SwipeNetwork.frames,
+                                                            limit: 6, bonus: bonus, demoted: demoted, lean: lean,
+                                                            points: track.points, habits: habits)
+                : neuralDecoder(neural.parts).decodeWithOwn(strokes: strokes, limit: 6, bonus: bonus, demoted: demoted, lean: lean,
+                                                            habits: habits)
             found = read.found
             own = read.own
         } else {
             bonus = swipeContextBonus(before: spot, prefer: prefer)
             let decoder = SwipeDecoder(lexicons: [swipeWords] + (swipeOwn.map { [$0] } ?? []))
-            found = decoder.decode(track.points, prefer: prefer, limit: 6, bonus: bonus, demoted: demoted)
-            if !bonus.isEmpty { own = decoder.decode(track.points, prefer: prefer, limit: 1, demoted: demoted).first }
+            found = decoder.decode(track.points, limit: 6, bonus: bonus, demoted: demoted, lean: lean, habits: habits)
+            if !bonus.isEmpty { own = decoder.decode(track.points, limit: 1, demoted: demoted, lean: lean, habits: habits).first }
         }
         // Beta 35: the words before may only bring out a word that was swiped through at least the setting's share
         // of; otherwise the word of the line itself stays first.
         let effort = swipeEffort.settings
-        let kept = SwipeTraced.choose(found, own: own, demoted: demoted, points: track.points, keys: swipeWords.keys, settings: effort)
+        func traced(_ path: [UInt8]) -> SwipeTraced.Share {
+            parts.isEmpty ? SwipeTraced.share(track.points, path: path, keys: swipeWords.keys, radius: effort.radius, liftRadius: effort.liftRadius)
+                : SwipeTraced.share(strokes: parts.map(\.track.points), path: path, keys: swipeWords.keys, radius: effort.radius,
+                                    liftRadius: effort.liftRadius)
+        }
+        let kept = SwipeTraced.choose(found, own: own, demoted: demoted, keys: swipeWords.keys, settings: effort, share: traced)
         found = kept.found
         // The words before changed the word (exact now that the line's own best is read too).
         let byContext = own.map { found.first?.word.lowercased() != $0.word.lowercased() } ?? false
@@ -2141,18 +2437,18 @@ final class TypingKeyboardView: UIView {
             return false
         }
         // Capitals as the keyboard was set when the finger landed.
-        let capital = held.typed.map { $0.text != $0.text.lowercased() } ?? shift.isUppercase
+        let capital = landed.first.map { $0.text != $0.text.lowercased() } ?? shift.isUppercase
         let allCapitals = capital && (shift.mode == .locked || shift.isHeld)
-        if let typed = held.typed {
+        if !landed.isEmpty {
             // The letter the key typed on landing goes first, but only if the field still shows exactly
             // what the key left. Otherwise it stays, and so does everything else.
-            let edits = composing.takeBack(typed, editCount: editCount, field: host?.typingDocumentID, textBefore: context)
+            let edits = composing.takeBack(landed, editCount: editCount, field: host?.typingDocumentID, textBefore: context)
             guard !edits.isEmpty else {
                 stats.swipes.letterStayed += 1
                 return false
             }
             apply(edits)
-            context = context.map { String($0.dropLast(typed.text.count)) }
+            context = context.map { String($0.dropLast(landedText.count)) }
         }
         // From here the field is followed by what is put into it, not by reading it back: iOS may hand
         // the keyboard its copy of the field a moment late.
@@ -2190,7 +2486,7 @@ final class TypingKeyboardView: UIView {
         alternatives = Array(alternatives.prefix(2))
         let shown = host?.typingContextBefore
         insertText(word)
-        if held.shownAtOnce, let typed = held.typed, let shown, let before,
+        if held.shownAtOnce, !landed.isEmpty, let shown, let before,
            shown.suffix(ComposingSession.undoContext) == before.suffix(ComposingSession.undoContext),
            host?.typingContextBefore == shown {
             // This field showed the key's letter at once, showed exactly what we worked out just before
@@ -2198,7 +2494,7 @@ final class TypingKeyboardView: UIView {
             // refused the word (a field that is full, most likely). Back to what a tap would have left:
             // our space goes, the key's letter returns. In any doubt the word counts as typed.
             if spaced.last == .insert(" "), shown.hasSuffix(" ") { apply([.deleteBackward(1)]) }
-            insertText(typed.text)
+            insertText(landedText)
             composing.swipeOver()
             syncComposing(host?.typingContextBefore)
             stats.swipes.letterStayed += 1
@@ -2214,15 +2510,17 @@ final class TypingKeyboardView: UIView {
         } else {
             composing.swipeTyped(SwipedWord(word: word, alternatives: alternatives, before: before, editCount: editCount,
                                             field: host?.typingDocumentID, heldBack: demoted, secondTry: !demoted.isEmpty,
-                                            byContext: byContext))
+                                            byContext: byContext, languages: best.languages, byThumbs: !parts.isEmpty))
         }
+        if !parts.isEmpty { stats.swipes.thumbTyped += 1 }
         stats.swipes.typed += 1
+        stats.swipes.typed(best.languages)
+        if best.languages == .own, swipeHabits.words.contains(where: { $0.text == best.word }) { stats.swipes.onlyHis += 1 }
         if byContext { stats.swipes.changedByContext += 1 }
         if kept.keptToLine { stats.swipes.heldToLine += 1 }
         // Beta 35: how much of the typed word the finger traced (a count; the word and the path go nowhere).
         if let path = swipeWords.keys.path(for: best.word) {
-            let share = SwipeTraced.share(track.points, path: path, keys: swipeWords.keys, radius: effort.radius,
-                                          liftRadius: effort.liftRadius)
+            let share = traced(path)
             if share.first, share.last, share.traced == share.letters { stats.swipes.tracedAll += 1 }
             else if share.passes(effort.minimum) { stats.swipes.tracedEnough += 1 }
             else { stats.swipes.tracedLess += 1 }
@@ -2233,11 +2531,145 @@ final class TypingKeyboardView: UIView {
         }
         stats.words += 1
         learning.typedWord()
-        if SwipeDecoder.length(of: track.points) <= 2 { stats.swipes.short += 1 }
+        if parts.isEmpty, SwipeDecoder.length(of: track.points) <= 2 { stats.swipes.short += 1 }
         lastSpaceAt = nil
         if page == .letters { shift.didType() }
         afterEdit()
         return true
+    }
+
+    // MARK: One word with both thumbs (beta 56)
+
+    /// One finger's part of the word: its path, when it lifted, and what its key typed when it landed.
+    private struct ThumbPart {
+        let order: Int
+        let track: SwipeTrack
+        let isTap: Bool
+        let lifted: TimeInterval
+        let typed: TypedOnTouch?
+        let finger: TrackedFinger
+
+        init(_ held: TrackedTouch) {
+            order = held.order
+            track = held.swipe ?? SwipeTrack(start: KeyPoint(x: 0, y: 0))
+            // A short slide (d-e-s, a-s) is letters too, though it never went far enough to start a swipe by itself.
+            isTap = held.swipe.map { ThumbStroke.isTap($0.points) } ?? true
+            lifted = max(held.liftedAt, held.swipe?.timed.last?.time ?? -1)
+            typed = held.typed
+            finger = TrackedFinger(held)
+        }
+
+        /// Letters tapped beside a finger that starts sliding at `time` are its word's only when they're few and just now.
+        static func isTyping(_ parts: [ThumbPart], at time: TimeInterval) -> Bool {
+            parts.count > 2 || parts.contains { $0.lifted < 0 || time - $0.lifted > 0.4 }
+        }
+    }
+
+    /// The finger as it was (a class: a finger keeps the parts tapped beside it, and those are fingers too).
+    private final class TrackedFinger {
+        let held: TrackedTouch
+        init(_ held: TrackedTouch) { self.held = held }
+    }
+
+    private struct ThumbWord {
+        /// More strokes than any real word needs; past it a finger does nothing (each one is a run of the network).
+        static let mostParts = 10
+        /// The strokes that are over.
+        var parts: [ThumbPart] = []
+        let field: UUID?
+    }
+
+    private var twoThumbsReady: Bool {
+        guard twoThumbsOn, swipeEngine == .futo, let swipeNeural else { return false }
+        return swipeNeural.words === swipeWords && canSwipe
+    }
+
+    /// A finger landing on `key` while one other is on a letter: that one stays down as it is, for the two may be swiping one
+    /// word. It's already swiping, or its letter went in as it landed (so there is nothing left for it to type).
+    private func mayShareWord(with key: LaidOutKey, touchedAt: TimeInterval) -> Bool {
+        guard key.isCharacter, touchedAt >= 0, twoThumbsReady else { return false }
+        let others = tracked.values.filter { $0.key.kind != .shift }
+        guard others.count == 1, let other = others.first, other.key.isCharacter, other.variants.isEmpty,
+              let track = other.swipe, !track.isOver else { return false }
+        return track.isSwipe || (other.actedOnTouch && other.typed != nil)
+    }
+
+    /// Every finger on a letter now swipes one word: none of them opens a menu, shows its pop-up or types by itself.
+    private func beginThumbWord() {
+        var word = ThumbWord(field: host?.typingDocumentID)
+        for (id, held) in tracked where held.key.isCharacter {
+            word.parts += held.tappedBeside
+            tracked[id]?.tappedBeside = []
+            tracked[id]?.inThumbWord = true
+        }
+        longPress?.timer.invalidate()
+        longPress = nil
+        popup.isHidden = true
+        thumbWord = word
+        stats.swipes.thumbWords += 1
+    }
+
+    /// A finger that only tapped lifted while another is down on a letter: kept with that one in case it starts swiping.
+    private func passToOtherThumb(_ held: TrackedTouch) {
+        guard twoThumbsReady, held.key.isCharacter, held.actedOnTouch, held.typed != nil, held.variants.isEmpty,
+              let track = held.swipe, !track.isOver, !track.isSwipe,
+              let other = tracked.first(where: { $0.value.key.isCharacter && $0.value.swipe?.isOver == false })?.key else { return }
+        tracked[other]?.tappedBeside += held.tappedBeside + [ThumbPart(held)]
+    }
+
+    /// A key that isn't a letter was pressed with a thumb still down: the word ends as if every finger had lifted.
+    private func finishThumbWord() {
+        for id in heldInOrder() where tracked[id]?.inThumbWord == true { commit(id) }
+    }
+
+    /// The last thumb lifted.
+    private func typeThumbWord() {
+        guard let word = thumbWord else { return }
+        thumbWord = nil
+        let parts = word.parts.sorted { $0.order < $1.order }
+        guard var first = parts.first?.finger.held else { return }
+        stats.swipes.thumbStrokes += parts.count
+        stats.swipes.thumbTaps += parts.filter(\.isTap).count
+        first.swipeField = word.field
+        guard !typeSwipe(first, parts: parts), page == .letters, host?.typingDocumentID == word.field else { return }
+        // No word fits: every finger is the tap it landed as. The first ones typed their letters then.
+        for part in parts where part.typed == nil {
+            guard case .character(let character) = part.finger.held.key.kind else { continue }
+            typeCharacter(shift.isUppercase ? character.uppercased() : character, origin: .touch(part.finger.held.point))
+        }
+    }
+
+    /// Each stroke as the network reads it alone; nil when it fails on one (or a finger's times aren't known).
+    private static func read(_ parts: [ThumbPart], with network: SwipeNetwork, keys: SwipeKeys) -> [ThumbStroke]? {
+        var strokes: [ThumbStroke] = []
+        for part in parts {
+            guard let first = part.track.timed.first, first.time >= 0 else { return nil }
+            if part.isTap {
+                strokes.append(ThumbStroke(tapAt: first.point, from: first.time, until: part.lifted, keys: keys))
+            } else {
+                guard let emissions = network.emissions(part.track.timed),
+                      let stroke = ThumbStroke(emissions: emissions, frames: SwipeNetwork.frames, track: part.track.timed,
+                                               lifted: part.lifted) else { return nil }
+                strokes.append(stroke)
+            }
+        }
+        return strokes
+    }
+
+    /// The line for a finger that starts swiping: `trail`, or the other one while that is drawing the other thumb's.
+    private func lineToDraw() -> SwipeTrailView {
+        guard trail.isDrawing else { return trail }
+        let other = otherTrail ?? SwipeTrailView()
+        if otherTrail == nil {
+            otherTrail = other
+            insertSubview(other, aboveSubview: trail)
+        }
+        other.frame = trail.frame
+        other.overrideUserInterfaceStyle = trail.overrideUserInterfaceStyle
+        other.shape = trail.shape
+        other.opacity = trail.opacity
+        other.look = trail.look
+        return other
     }
 
     /// Beta 20: what each word a swipe could mean gains from the words before it (`before`: the text the
@@ -2268,12 +2700,16 @@ final class TypingKeyboardView: UIView {
             apply([.deleteBackward(swiped.word.count)])
             insertText(word)
             let before = context.map { String($0.dropLast(swiped.word.count)) }
+            let languages = swipeWords?.languages(of: word) ?? .own
             // Beta 20: the word swapped away from counts as turned down here, should this one be deleted too.
             composing.swipeTyped(SwipedWord(word: word, alternatives: [swiped.word] + swiped.alternatives.filter { $0 != word },
                                             before: before, editCount: editCount, field: host?.typingDocumentID,
                                             heldBack: swiped.heldBack.union([swiped.word.lowercased()]),
-                                            secondTry: swiped.secondTry))
+                                            secondTry: swiped.secondTry, languages: languages))
             stats.swipes.swapped += 1
+            stats.swipes.turnedDown(swiped.languages)
+            if swiped.byThumbs { stats.swipes.thumbTurnedDown += 1 }
+            stats.swipes.typed(languages)
             if swiped.byContext { stats.swipes.contextDeleted += 1 }
         }
         haptics.play(specialKey: true)
@@ -2308,6 +2744,7 @@ final class TypingKeyboardView: UIView {
     private func deleteBackwardOnce() {
         editCount += 1
         editLog?.append(.deleteBackward(1))
+        swipeLean.deletedOne()
         host?.typingDeleteBackward()
     }
 
@@ -2389,18 +2826,34 @@ final class TypingKeyboardView: UIView {
         let typedNow = letters.contains { $0.origin != .unknown }
         let rejected = keptWords.isEmpty ? composing.rejected : composing.rejected.union(keptWords)
         let key = StripKey(letters: letters, before: before.map { String($0.suffix(80)) },
-                           autocorrect: autocorrectAllowed && typedNow, rejected: rejected)
+                           autocorrect: autocorrectAllowed && typedNow, rejected: rejected,
+                           level: CorrectionLevel.load(settings.defaults.string(forKey: CorrectionLevel.key)))
         if key == stripKey { return strip }
         if letters.isEmpty {
             strip = .empty
         } else {
             let started = CACurrentMediaTime()
+            corrector.rules = key.level.rules
             strip = corrector.strip(for: letters, textBefore: before, autocorrect: key.autocorrect,
-                                    rejected: rejected)
+                                    rejected: rejected, writing: writing(word, after: before))
             stats.addStrip(milliseconds: (CACurrentMediaTime() - started) * 1000)
         }
         stripKey = key
         return strip
+    }
+
+    /// Beta 53: what the moment says about the word being typed: the language of this message and the one before, as for swipes;
+    /// the words before it, the user's own pairs too; and how often the user has written it themselves.
+    private func writing(_ word: String, after before: String?) -> WritingContext {
+        // `stripKey` is nil when something those are worked out from has been read or changed since.
+        if stripKey == nil || wordsBefore == nil || wordsBefore?.text != before || wordsBefore?.message != swipeLean.now {
+            let lean = swipeLean.lean(before: before, table: nextTable) { listedLanguages(of: $0) }
+            let prefer = abs(lean) < SwipeLean.clear ? nil : SwipeLean.language(lean)
+            wordsBefore = WordsBefore(text: before, message: swipeLean.now, lean: lean,
+                                      bonus: swipeContextBonus(before: before ?? "", prefer: prefer, settings: Autocorrector.contextSettings))
+        }
+        let uses = learningOn && learnedLoaded ? learned.words[word.lowercased()]?.uses.value(on: LearnedWords.day()) ?? 0 : 0
+        return WritingContext(lean: wordsBefore?.lean, bonus: wordsBefore?.bonus, uses: uses, habits: swipeHabits.gains)
     }
 
     private func requestLexiconOnce() {
@@ -2415,12 +2868,6 @@ final class TypingKeyboardView: UIView {
                                   + "\(lexicon.replacements.count) text replacements")
             self.scheduleSuggestionUpdate()
         }
-    }
-
-    private func probeSpellingOnce() {
-        guard !Self.spellingProbed, let host else { return }
-        Self.spellingProbed = true
-        host.typingNote(spelling.probe())
     }
 
     // MARK: Pop-ups, accents, delete
@@ -2438,12 +2885,23 @@ final class TypingKeyboardView: UIView {
         longPress = nil
         // Beta 24: every letter has a hold menu (its symbol), not only the keys with accents.
         guard test == nil, !HoldSymbols.menu(for: key.id, uppercase: false).isEmpty else { return }
-        let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+        if let held = tracked[id] { tracked[id]?.holdAnchor = held.latest ?? held.down }
+        let hold = holdSeconds
+        tracked[id]?.holdTime = hold
+        tracked[id]?.holdDue = ProcessInfo.processInfo.systemUptime + hold
+        waitForHold(of: key, touch: id, hold)
+    }
+
+    /// Beta 51: the user's hold time (the app's Keyboard tab). Read at each key, so a keyboard that's open follows the
+    /// slider.
+    private var holdSeconds: TimeInterval { TimeInterval(HoldTime.load(from: settings.defaults)) / 1000 }
+
+    private func waitForHold(of key: LaidOutKey, touch id: ObjectIdentifier, _ seconds: TimeInterval) {
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             self?.showAccentMenu(for: key, touch: id)
         }
         RunLoop.main.add(timer, forMode: .common)
         longPress = (id, timer)
-        if let held = tracked[id] { tracked[id]?.holdAnchor = held.latest ?? held.down }
     }
 
     private func showAccentMenu(for key: LaidOutKey, touch id: ObjectIdentifier) {
@@ -2458,6 +2916,12 @@ final class TypingKeyboardView: UIView {
             stats.holdMenusSkippedMoving += 1
             return
         }
+        // Beta 51: with a short hold time a swipe may still be on its key now, but it's on its way: the menu waits until the
+        // finger rests, and a swipe has moved too far by then.
+        let now = ProcessInfo.processInfo.systemUptime
+        if let more = HoldTime.wait(over: now - held.holdDue, resting: now - held.restingSince) {
+            return waitForHold(of: key, touch: id, more)
+        }
         // A key that typed on touch offers its accents in the case it typed (shift is used up by then);
         // otherwise worked out now, not when the key went down: shift may have been pressed meanwhile.
         let uppercase = held.typed.map { $0.text != $0.text.lowercased() } ?? (page == .letters && shift.isUppercase)
@@ -2468,6 +2932,11 @@ final class TypingKeyboardView: UIView {
             guard let typed = held.typed,
                   typed.stillShows(textBefore: host?.typingContextBefore, editCount: editCount,
                                    field: host?.typingDocumentID) else {
+                // Beta 51: with a short hold time iOS may not have shown the letter yet: asked again until 0.4 s
+                // after the finger landed, what every hold took before.
+                if let typed = held.typed, typed.editCount == editCount, now - held.landedAt < 0.4 {
+                    return waitForHold(of: key, touch: id, 0.05)
+                }
                 stats.accentMenusWithheld += 1
                 // Nothing else typed, the same field, and 0.4 s on the field's text still doesn't end with
                 // the letter: it shows the keyboard no text, or it's full. Keys with accents wait for the
@@ -2484,6 +2953,7 @@ final class TypingKeyboardView: UIView {
         held.variants = variants
         held.cells = layout.variantCells(for: key, count: variants.count)
         held.selected = 0
+        held.menuAt = held.latest ?? held.down
         held.swipe?.end()   // choosing an accent, not swiping
         tracked[id] = held
         popup.isHidden = true
@@ -2491,6 +2961,37 @@ final class TypingKeyboardView: UIView {
         bringSubviewToFront(accentMenu)
         haptics.play(specialKey: false)
         stats.holdMenus += 1
+    }
+
+    /// Beta 55: return held shows the emoji in a bubble over it, and lifting opens the panel.
+    private func scheduleEmojiBubble(touch id: ObjectIdentifier) {
+        longPress?.timer.invalidate()
+        longPress = nil
+        guard test == nil else { return }
+        let hold = HoldTime.onReturn(holdSeconds)
+        tracked[id]?.holdTime = hold
+        let timer = Timer(timeInterval: hold, repeats: false) { [weak self] _ in self?.showEmojiBubble(touch: id) }
+        RunLoop.main.add(timer, forMode: .common)
+        longPress = (id, timer)
+    }
+
+    /// Unlike a letter's symbols it doesn't wait for a finger that drifts a little: that one would send on lifting instead.
+    private func showEmojiBubble(touch id: ObjectIdentifier) {
+        if longPress?.touch == id {
+            longPress?.timer.invalidate()
+            longPress = nil
+        }
+        guard var held = tracked[id], held.key.kind == .returnKey, held.variants.isEmpty, !held.slidFar, test == nil, !keysCovered,
+              keyCover == nil, let layout else { return }
+        held.variants = [KeyboardLook.emojiSymbol]
+        held.cells = layout.variantCells(for: held.key, count: 1)
+        held.selected = 0
+        held.menuAt = held.latest ?? held.down
+        tracked[id] = held
+        accentMenu.show([.symbol(KeyboardLook.emojiSymbol, size: 24)], cells: held.cells, selected: 0)
+        bringSubviewToFront(accentMenu)
+        haptics.play(specialKey: true)
+        stats.returnHolds += 1
     }
 
     /// Holding delete: after 0.5 s it repeats ten times a second.
@@ -2532,7 +3033,7 @@ final class TypingKeyboardView: UIView {
     private func scheduleCursorPad(touch id: ObjectIdentifier) {
         guard test == nil, tracked[id]?.key.kind == .space, !UIAccessibility.isVoiceOverRunning else { return }
         longPress?.timer.invalidate()
-        let timer = Timer(timeInterval: CursorDrag.holdSeconds, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: holdSeconds, repeats: false) { [weak self] _ in
             self?.startCursor(touch: id)
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -2544,8 +3045,37 @@ final class TypingKeyboardView: UIView {
         // Still the space bar, alone on the keys, nothing over them.
         guard var held = tracked[id], held.key.kind == .space, tracked.count == 1, test == nil, !keysCovered,
               keyCover == nil else { return }
-        // The space it typed on landing goes, with its double-space period or the correction it made: Apple's
-        // keyboard types the space only on the lift, so a held one types none.
+        // (Beta 51: the space it typed on landing stays until the cursor moves or the finger lifts, `takeBackHeldSpace`: with
+        // a short hold time this may still be a tap.)
+        let at = held.latest ?? held.down
+        held.cursor = CursorDrag(x: Double(at.x), time: ProcessInfo.processInfo.systemUptime)
+        held.padAt = at.x
+        tracked[id] = held
+        stats.gestures.cursorPads += 1
+        keyViews[held.key.id]?.isPressed = false
+        popup.isHidden = true
+        setKeysBlank(true)
+        haptics.play(specialKey: true)
+    }
+
+    /// Beta 51: the space bar's finger opened the cursor pad, but so soon after landing, and with the cursor where it was, that
+    /// it may be a slow tap (`HoldTime.tap`).
+    private func isTapSoFar(_ held: TrackedTouch) -> Bool {
+        let down = held.touchedAt >= 0 && held.liftedAt >= 0 ? held.liftedAt - held.touchedAt : ProcessInfo.processInfo.systemUptime - held.landedAt
+        return !held.cursorMoved && down < HoldTime.tap
+    }
+
+    /// Beta 51: the pad's finger is gone without a lift (iOS took the touch, or its end was never seen): the space it typed on
+    /// landing goes, as at a lift, unless it may still have been a tap.
+    private func endPadWithoutLift(_ id: ObjectIdentifier) {
+        guard var held = tracked[id], held.cursor != nil, !held.cursorMoved, !isTapSoFar(held) else { return }
+        takeBackHeldSpace(&held)
+        tracked[id] = held
+    }
+
+    /// The space the bar typed on landing goes, with its double-space period or the correction it made: Apple's
+    /// keyboard types the space only on the lift, so a held one types none.
+    private func takeBackHeldSpace(_ held: inout TrackedTouch) {
         if let typed = held.typed {
             let edits = composing.takeBackAll(typed, editCount: editCount, field: host?.typingDocumentID,
                                               textBefore: host?.typingContextBefore)
@@ -2556,26 +3086,30 @@ final class TypingKeyboardView: UIView {
                 // Text was selected when the space landed and the space replaced it: it comes back.
                 if let selected = held.selectedAtLanding { insertText(selected) }
             }
-            held.typed = nil
-            held.selectedAtLanding = nil
         }
+        held.typed = nil
+        held.selectedAtLanding = nil
         lastSpaceAt = nil
-        let at = held.latest ?? held.down
-        held.cursor = CursorDrag(x: Double(at.x), time: ProcessInfo.processInfo.systemUptime)
-        tracked[id] = held
-        stats.gestures.cursorPads += 1
-        keyViews[held.key.id]?.isPressed = false
-        popup.isHidden = true
-        setKeysBlank(true)
-        haptics.play(specialKey: true)
     }
 
     /// Sideways only, a character per step (see `CursorDrag`), never past the text the field shows.
     private func moveCursor(_ id: ObjectIdentifier, to raw: CGPoint) {
-        guard var drag = tracked[id]?.cursor else { return }
+        guard let waiting = tracked[id], var drag = waiting.cursor, let layout else { return }
+        if !waiting.cursorMoved {
+            // Beta 51: a slow tap rolls a little: nothing moves before the finger has clearly slid, or it can't be a tap any more.
+            if isTapSoFar(waiting), abs(raw.x - waiting.padAt) < Self.holdSlop * layout.metrics.pitch { return }
+            // The space it typed goes first, and iOS may not have shown it yet: tried again at the next move, for 0.4 s.
+            if let typed = waiting.typed, typed.editCount == editCount, ProcessInfo.processInfo.systemUptime - waiting.landedAt < 0.4,
+               !typed.stillShows(textBefore: host?.typingContextBefore, editCount: editCount, field: host?.typingDocumentID) { return }
+        }
         let steps = drag.move(toX: Double(raw.x), at: ProcessInfo.processInfo.systemUptime)
         tracked[id]?.cursor = drag
-        guard steps != 0 else { return }
+        guard steps != 0, var held = tracked[id] else { return }
+        if !held.cursorMoved {
+            takeBackHeldSpace(&held)
+            held.cursorMoved = true
+            tracked[id] = held
+        }
         let before = host?.typingContextBefore, after = host?.typingContextAfter
         let move = CursorDrag.clamp(steps, before: before, after: after)
         if move != steps {
@@ -2749,7 +3283,7 @@ final class TypingKeyboardView: UIView {
             key: frame, fingerX: fingerX, origin: held.slideOrigin ?? held.down.x, pitch: layout.metrics.pitch,
             gapBelow: below.map { (frame.maxY + $0) / 2 } ?? frame.maxY + 4,
             gapAbove: above.map { (frame.minY + $0) / 2 } ?? frame.minY - 4,
-            passed: passed, words: held.wordsTaken, keyboard: bounds, traits: traitCollection))
+            passed: passed, words: held.wordsTaken, keyboard: bounds, traits: KeyboardLook.keysTraits(traitCollection), panel: traitCollection))
     }
 
     private func endSlide(_ held: TrackedTouch) {
@@ -2843,8 +3377,10 @@ final class TypingKeyboardView: UIView {
               let host, host.typingAllowsDictation else { return }
         stopDeleteRepeat()
         dropAllTouches()
+        sounds.rest()   // beta 45: the mic opens in a moment, and waits for this (`HushedRecorder`)
         let saved = defaults.string(forKey: Self.dictationLanguageKey).flatMap(DictationLanguage.init(rawValue:))
-        let parts = host.typingDictationParts(in: self)
+        var parts = host.typingDictationParts(in: self)
+        parts.recorder = HushedRecorder(parts.recorder, player: sounds)
         // The languages picked in the settings (build 15): with one picked, that is the language, whatever
         // was used last, and the bar's ES/EN pill is gone.
         let languages = host.typingDictationLanguages
@@ -2962,7 +3498,7 @@ final class TypingKeyboardView: UIView {
 
     /// Beta 22: under a dictation look the keys fade almost away.
     private var dictatingKeyAlpha: CGFloat {
-        dictationArt != nil ? KeyboardLook.dictatingKeyAlphaUnderLook : KeyboardLook.dictatingKeyAlpha
+        KeyboardLook.dictatingKeyAlpha(underLook: dictationArt != nil, on: traitCollection)
     }
 
     private func updateKeyFade(_ view: KeyCapView) {
@@ -3020,6 +3556,15 @@ final class TypingKeyboardView: UIView {
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
             view.alpha = Self.dictationArtWaiting
         }
+    }
+
+    /// Beta 47: a look is drawn for light or for dark, so it's made again when that changes under a dictation: the phone turning at
+    /// sunset, or a dictation taken up by a keyboard that iOS tells only while it opens. It goes on in the phase it was in.
+    private func turnDictationArt() {
+        guard let dictationArt, let dictationBar, dictation != nil,
+              dictationArt.dark != (traitCollection.userInterfaceStyle == .dark) else { return }
+        startDictationArt(under: dictationBar)
+        dictationChanged()
     }
 
     private func layoutDictationArt() {
@@ -3217,7 +3762,7 @@ final class TypingKeyboardView: UIView {
                                    dictation: dictation, dictationNote: host?.typingDictationStatus(dictation) ?? "",
                                    languages: languages, languagesNote: languages.note(for: dictation),
                                    wordToAdd: wordToAdd, dictionaryNote: dictionaryNote,
-                                   settingsInApp: settings.isShared)
+                                   settingsInApp: settings.isShared, keySound: keySound)
     }
 
     /// The word before the cursor as the dictionary would take it (never a fragment, never a capital the
@@ -3250,6 +3795,9 @@ final class TypingKeyboardView: UIView {
         learning = LearningSession()
         learnedChanges = 0
         stripKey = nil
+        useSwipeHabits(.none)
+        swipeLean = SwipeLeanMemory()
+        UserDefaults.standard.removeObject(forKey: Self.leanKey)
         LearnedWordsFile.remove()
         host?.typingNote("Learned words: forgotten (settings)")
         settingsView?.update(settingsState())
@@ -3309,12 +3857,19 @@ final class TypingKeyboardView: UIView {
     private func openSettings() {
         guard test == nil, !keysCovered else { return }
         dropAllTouches()
-        let panel = KeyboardSettingsView(state: settingsState())
+        // Beta 47: the way to the other keyboards, where iOS shows no globe of its own (it was a key in the bottom row: `globeAmongKeys`).
+        let globe: ((UIButton) -> Void)? = host?.typingShowsGlobe == true
+            ? { [weak self] button in self?.host?.typingConfigureGlobe(button) } : nil
+        let panel = KeyboardSettingsView(state: settingsState(), globe: globe)
         panel.onChange = { [weak self] state in self?.applySettings(state) }
         panel.onPreviewHaptic = { [weak self] settings in
             guard let self else { return }
             self.haptics.settings = settings
             self.haptics.play(specialKey: false)
+        }
+        panel.onPreviewSound = { [weak self] in
+            guard let self else { return }
+            self.sounds.preview(swiping: self.swipeOn)
         }
         panel.onDone = { [weak self] in self?.closeSettings() }
         panel.onRunTapTest = { [weak self] in
@@ -3365,6 +3920,7 @@ final class TypingKeyboardView: UIView {
         addWordNote = nil
         guard let panel = settingsView else { return }
         settingsView = nil
+        sounds.stopPreview()
         swapScreen {
             panel.removeFromSuperview()
             self.setKeysHidden(false)
@@ -3375,7 +3931,7 @@ final class TypingKeyboardView: UIView {
 
     // MARK: Emoji
 
-    /// The emoji key was lifted: the panel covers the keyboard until ABC.
+    /// Return was held and lifted: the panel covers the keyboard until ABC.
     private func openEmojiPanel() {
         guard test == nil, !keysCovered, dictation == nil, !isClosed else { return }
         dropAllTouches()
@@ -3385,6 +3941,7 @@ final class TypingKeyboardView: UIView {
         panel.onEmoji = { [weak self] emoji in self?.typeEmoji(emoji) }
         panel.onDeleteDown = { [weak self] in
             guard let self, self.emojiPanel != nil else { return }
+            self.sound(.back)
             self.haptics.play(specialKey: true)
             self.deleteOnce(isRepeat: false)
             self.startDeleteRepeat()
@@ -3393,7 +3950,10 @@ final class TypingKeyboardView: UIView {
             self?.stopDeleteRepeat()
             self?.scheduleSuggestionUpdate()   // the bar waits while delete repeats
         }
-        panel.onLetters = { [weak self] in self?.closeEmojiPanel() }
+        panel.onLetters = { [weak self] in
+            self?.sound(.num)
+            self?.closeEmojiPanel()
+        }
         panel.onScrollEnded = { [weak self] in self?.noteEmojiMemory() }
         // As the settings (build 29): see-through on every Background, on the same grey as the keys.
         panel.backgroundColor = .clear
@@ -3434,6 +3994,7 @@ final class TypingKeyboardView: UIView {
             recents.save(to: defaults)
         }
         stats.emojiTyped += 1
+        sound(.letter)
         haptics.play(specialKey: false)
         lastSpaceAt = nil
         shift.didEdit()
@@ -3530,10 +4091,17 @@ final class TypingKeyboardView: UIView {
             hapticSettings = saved
             haptics.settings = saved
         }
+        if state.keySound != keySound {
+            state.keySound.save(to: settings.defaults, changedFrom: keySound)
+            keySound = KeySoundSetup.load(from: settings.defaults)   // with the loudness the app may have changed meanwhile
+            sounds.use(keySound)
+        }
         if state.autocorrect != autocorrectOn {
             autocorrectOn = state.autocorrect
             settings.defaults.set(autocorrectOn, forKey: Self.autocorrectKey)
             stripKey = nil
+            loadNextWords()   // beta 53: it weighs the words before, and what the user writes often
+            refreshSwipeHabits()
         }
         if state.swipe != swipeOn {
             swipeOn = state.swipe
@@ -3541,6 +4109,7 @@ final class TypingKeyboardView: UIView {
             loadSwipeWords()
             loadNextWords()   // beta 20: swipes weigh the words before them with it
             refreshSwipeOwn()
+            refreshSwipeHabits()
             if !swipeOn {
                 // Switched off: the word just swiped is an ordinary word from here on.
                 composing.swipeOver()
@@ -3569,25 +4138,30 @@ final class TypingKeyboardView: UIView {
             learningOn = state.learning
             settings.defaults.set(learningOn, forKey: Self.learningKey)
             if !learningOn { learning = LearningSession() }   // a word waiting isn't learned either
+            refreshSwipeHabits()
         }
         if state.backdrop != backdrop {
             backdrop = state.backdrop
             settings.defaults.set(backdrop.rawValue, forKey: Self.backdropKey)
-            applyLook()   // beta 17: on or off Black, the keys' colours change too
+            applyLook()   // beta 17: the keys' colours change too
         }
+        // Beta 45: what the app changed meanwhile was read above, but the panel still has the old value and would save it with its next pick.
+        if state.haptics != hapticSettings || state.keySound != keySound { settingsView?.update(settingsState()) }
         // The keyboard's own copy follows (or, without Full Access, the change is marked to go up later).
         settings.changed()
     }
 
-    /// Beta 17/30: the look on everything already made, at the start and when the Background changes: Black stays
-    /// dark everywhere on a pitch-black panel; RGB follows light and dark mode on iOS's tray with solid white or
-    /// near-black keys and RGB light; None brings back the pastel tint (or plain Apple tray when untinted).
+    /// Beta 17/30: the look on everything already made, at the start and when the Background changes: RGB and Black have their
+    /// light on solid keys (Black's near black in Light Mode too); None brings back the tint, or Apple's greys without one.
+    /// Beta 48: on every one of them iOS's own keyboard panel runs uninterrupted behind the keys. Nothing goes there again, or it
+    /// has a grey frame (`KeyboardBackdrop`); only the invisible `KeyboardLook.touchFill` is still drawn, on this view itself.
     private func applyLook() {
         let lit = backdrop.hasLights
         KeyboardLook.tint = lit ? .none : tint
         KeyboardLook.lights = lit ? lights : nil
-        KeyboardLook.onAdaptiveRGB = backdrop == .rgb
-        overrideUserInterfaceStyle = backdrop == .black ? .dark : .unspecified
+        KeyboardLook.keysAreBlack = backdrop == .black
+        // What's drawn on the keys has their colours, Black's in Light Mode too (the caps see to it themselves).
+        for view in [trail, slideBand, slideBand.overlay, popup, accentMenu, lightsView] { view?.overrideUserInterfaceStyle = KeyboardLook.keysStyle }
         (window ?? superview ?? self).updateTraitsIfNeeded()
         suggestionBar.refreshKeyColours()
         popup.backgroundColor = KeyboardLook.popup
@@ -3595,16 +4169,15 @@ final class TypingKeyboardView: UIView {
         keyViews.values.forEach { $0.refreshColours() }
         shownLabels = nil
         refreshKeyLabels()   // the return key's accent
-        applyBackdrop()
         if lit {
             if lightsView == nil {
                 let made = KeyLightsView(style: lights)
+                made.overrideUserInterfaceStyle = KeyboardLook.keysStyle   // before its colours are worked out
                 made.frame = bounds
                 insertSubview(made, belowSubview: trail)
                 lightsView = made
-            } else {
-                lightsView?.applyAppearance()
             }
+            lightsView?.applyAppearance()
             refreshLights()
             lightsTouched()
         } else if let lightsView {
@@ -3644,39 +4217,13 @@ final class TypingKeyboardView: UIView {
         lightsView?.clearRipple()   // beta 19: no ring left half-run on a closed keyboard
     }
 
-    /// Beta 30: when the host field or iPhone flips between light and dark, Background RGB refreshes its letter
-    /// lights synchronously (key and bar `UIColor` closures resolve automatically via UIKit traits).
+    /// Beta 30: when the host field or iPhone flips between light and dark, the lights work their colours out again
+    /// synchronously (key and bar `UIColor` closures resolve automatically via UIKit traits). Black's stay as they are.
     func hostAppearanceChanged() {
-        guard backdrop == .rgb else { return }
         (window ?? superview ?? self).updateTraitsIfNeeded()
+        turnDictationArt()
         lightsView?.applyAppearance()
-    }
-
-    /// None and RGB add nothing behind the keys, so iOS's own keyboard background runs uninterrupted to every border
-    /// (the view's invisible `touchFill` is still drawn on all of them: see `KeyboardLook.touchFill`). Beta 14 / 28:
-    /// a pastel tint lays a full-edge rounded wash over None. Beta 17: Black fills the rounded panel pitch black.
-    private func applyBackdrop() {
-        backgroundView?.removeFromSuperview()
-        backgroundView = nil
-        let view: UIView
-        switch backdrop {
-        case .none:
-            guard let wash = KeyboardLook.noneTint else { return }
-            view = UIView()
-            view.backgroundColor = wash
-        case .rgb:
-            return
-        case .black:
-            view = UIView()
-            view.backgroundColor = .black   // beta 17: pitch black (its light is `lightsView`)
-        }
-        view.frame = bounds
-        view.isUserInteractionEnabled = false
-        view.layer.cornerRadius = KeyboardLook.blackCorner
-        view.layer.cornerCurve = .continuous
-        view.clipsToBounds = true
-        insertSubview(view, at: 0)
-        backgroundView = view
+        if keyCover != nil { updateKeyFade() }   // beta 48: black keys fade further on a light panel
     }
 }
 
@@ -3701,6 +4248,8 @@ private struct TypingStats {
     var gestures = GestureCounts()
     var corrected = 0
     var undone = 0
+    /// Beta 53: of which kinds.
+    var fixes = CorrectionCounts()
     /// Corrections not made because the text field didn't show the word right before the cursor.
     var notReplaced = 0
     var picked = 0
@@ -3725,6 +4274,8 @@ private struct TypingStats {
     /// Hold menus let go well away from them (the letter stayed), and not opened because the finger was moving.
     var holdMenusLetGo = 0
     var holdMenusSkippedMoving = 0
+    /// Beta 51: taps whose symbols had opened before the keyboard heard of the lift: they typed their letter.
+    var tapsHeardLate = 0
     /// Beta 25: ⚡ turned on, and what the next letter did (counts only: never a text or a link).
     struct HotKeyCounts: Equatable {
         var armed = 0, typed = 0, opened = 0, refused = 0, noAnswer = 0, unassigned = 0, noneSaved = 0
@@ -3787,9 +4338,15 @@ private struct TypingStats {
     /// typed first), or because the field gives the keyboard no text before the cursor.
     var barLandingsWithWords = 0
     var wordTapsDropped = 0
-    /// Emoji-key presses that opened nothing: cancelled by the next finger, or slid away.
-    var emojiKeyCancelled = 0
-    var emojiKeySlidAway = 0
+    /// Beta 55, the hide key: keyboards put away with it, and presses that did nothing: cancelled by the next finger, or slid away.
+    var hideKeyUsed = 0
+    var hideKeyCancelled = 0
+    var hideKeySlidAway = 0
+    /// Beta 55: return held until it showed the emoji, and how many of those opened nothing.
+    var returnHolds = 0
+    var returnHoldsLetGo = 0
+    /// Beta 47: fingers that landed on return and slid off it: nothing typed.
+    var returnKeySlidAway = 0
     /// The emoji panel: times opened, emoji typed (never which), and the keyboard's memory at most.
     var emojiPanels = 0
     var emojiTyped = 0
@@ -3862,6 +4419,7 @@ private struct TypingStats {
             + (accentsNotSwapped > 0 ? "; \(accentsNotSwapped) accents not swapped in" : "")
             + (accentMenusWithheld > 0 ? "; \(accentMenusWithheld) accent menus not offered" : "")
             + (holdMenus > 0 ? "; \(holdMenus) hold menus, \(symbolsByHold) symbols typed from them, \(holdMenusLetGo) let go, \(holdMenusSkippedMoving) skipped (finger moving)" : "")
+            + (tapsHeardLate > 0 ? "; \(tapsHeardLate) taps heard of late (their letters, not their symbols)" : "")
             + (hotKeys != HotKeyCounts() ? "; " + hotKeys.line : "")
             + "; \(cancelledByIOS) cancelled by iOS (\(cancelledAfterActing) while their key, which had acted, was held: kept)"
             + (landingCounts.landed > 0 ? "; " + landingCounts.line : "")
@@ -3879,8 +4437,10 @@ private struct TypingStats {
             + (betweenHalves > 0 ? "; \(betweenHalves) between the split halves (typed nothing)" : "")
             + "; \(barLandingsWithWords) landed on the bar while it showed words, "
             + "\(wordTapsDropped) word taps typed nothing"
-            + (emojiKeyCancelled + emojiKeySlidAway > 0
-               ? "; emoji key: \(emojiKeyCancelled) cancelled by the next finger, \(emojiKeySlidAway) slid away" : "")
+            + (hideKeyUsed + hideKeyCancelled + hideKeySlidAway > 0
+               ? "; hide key: \(hideKeyUsed) used, \(hideKeyCancelled) cancelled by the next finger, \(hideKeySlidAway) slid away" : "")
+            + (returnHolds > 0 ? "; return held for the emoji: \(returnHolds), \(returnHoldsLetGo) let go" : "")
+            + (returnKeySlidAway > 0 ? "; return: \(returnKeySlidAway) slid away" : "")
             + (delaysCameBack > 0 ? "; touch delays came back \(delaysCameBack)×, turned off again" : "")
             + (lettersChecked > 0 ? "; \(lettersShownAtOnce) of \(lettersChecked) letters showed in the field at once" : "")
             + (fieldsHidingTyping > 0
@@ -3904,7 +4464,7 @@ private struct TypingStats {
     var line: String? {
         guard words > 0 || strips > 0 else { return nil }
         let average = strips > 0 ? totalMilliseconds / Double(strips) : 0
-        return "Typing (counts only): \(words) words, \(corrected) autocorrected, \(undone) undone, "
+        return "Typing (counts only): \(words) words, \(corrected) autocorrected\(fixes.line.map { " (\($0))" } ?? ""), \(undone) undone, "
             + "\(picked) suggestions tapped, \(kept) kept as typed, \(notReplaced) fixes skipped (field didn't match), "
             + "\(resyncs) word re-reads; bar worked out \(strips)× in "
             + String(format: "%.1f ms on average, %.1f ms at most", average, maxMilliseconds)

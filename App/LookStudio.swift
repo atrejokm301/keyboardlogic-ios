@@ -68,9 +68,10 @@ struct LookStudio: View {
                     black: backdrop == .black, label: "Swipe look")
                 .floating()
         case .dictation:
-            // Beta 22: what the keyboard shows while dictating.
+            // Beta 22: what the keyboard shows while dictating. (It lies on iOS's panel, not on the keys, so Black changes
+            // nothing.)
             LookRow(options: DictationLook.allCases, selection: settings.dictationLook, title: \.title, art: { .dictation($0) },
-                    black: backdrop == .black, label: "Dictation look")
+                    black: false, label: "Dictation look")
                 .floating()
         case .keys:
             VStack(alignment: .leading, spacing: Theme.Space.sm) {
@@ -87,6 +88,13 @@ struct LookStudio: View {
             } else {
                 TintRow(selection: settings.keyTint).floating()
             }
+            // Beta 49: the emblem in the middle of the space bar.
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                ChipPicker(options: SpaceEmblem.allCases, selection: settings.spaceEmblem, title: \.title,
+                           spoken: { "Space bar: \($0.title)" })
+                Caption("Space bar: \(settings.spaceEmblem.wrappedValue.title)")
+            }
+            .floating()
         case .delete:
             LookRow(options: DeleteSlideLook.allCases, selection: settings.slideLook, title: \.title, art: { .slide($0) },
                     black: backdrop == .black, label: "Delete slide")
@@ -109,7 +117,7 @@ private struct StudioStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             line
-            if trying { Caption("Switch to \(Theme.appName) with the globe key. Changes show the next time it opens.") }
+            if trying { Caption("On another keyboard, its globe key switches to \(Theme.appName). Changes show the next time it opens.") }
             KeyboardStage(look: look, act: act, isPlaying: isShown && phase == .active && !trying, text: $played)
                 .opacity(trying ? 0.45 : 1)
         }
@@ -149,8 +157,7 @@ private struct StudioStage: View {
     }
 }
 
-/// Beta 14: the keys' and background's pastel, as 44-pt colour circles (None: an empty one with a slash), the
-/// one in use ringed and ticked.
+/// Beta 14: the keys' pastel, as 44-pt colour circles (None: an empty one with a slash), the one in use ringed and ticked.
 private struct TintRow: View {
     @Binding var selection: KeyboardTint
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

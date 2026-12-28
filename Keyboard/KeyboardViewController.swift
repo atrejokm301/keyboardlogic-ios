@@ -148,6 +148,7 @@ final class KeyboardViewController: UIInputViewController {
         heightConstraint = height
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: KeyboardViewController, _: UITraitCollection) in
             controller.typingView?.hostAppearanceChanged()
+            controller.noteLook(changed: true)
         }
         switchTo(mode)
     }
@@ -250,6 +251,7 @@ final class KeyboardViewController: UIInputViewController {
             if let self { self.note(line) } else { log?.append("[\(screen)] " + line) }
         }
         LocalEngines.shared.onChange = { [weak self] in self?.typingView?.dictationStatusChanged() }
+        KeySoundPlayer.shared.note = LocalEngines.shared.note   // beta 45
     }
 
     /// The typing screen was kept hidden through a closing (the Mic Test was showing).
@@ -311,7 +313,6 @@ final class KeyboardViewController: UIInputViewController {
         followEnginePickedElsewhere()
         // For the app's setup card: Full Access was on when this keyboard was last shown.
         if settings.isShared { settings.defaults.set(Date().timeIntervalSince1970, forKey: SettingsStore.fullAccessSeenKey) }
-        applyHostAppearance()
         if mode == .typing {
             // Let go when this keyboard last closed: a new one (switchTo calls its willShow).
             if typingView == nil { switchTo(.typing) } else { typingView?.willShow() }
@@ -326,16 +327,15 @@ final class KeyboardViewController: UIInputViewController {
         // A backstop: shown again without viewWillAppear would be a blank keyboard (never seen; logged).
         if mode == .typing, typingView == nil {
             note("Keyboard shown without a typing screen: made one now")
-            applyHostAppearance()
             switchTo(.typing)
         }
+        noteLook(changed: false)
         appearance = .shown
         calls.didAppear = true
         // Again here: a keyboard iOS loaded after this one's viewWillAppear may have taken them.
         bindEngines()
         if mode == .typing {
-            typingView?.dictationMayType()
-            typingView?.stopEdgeDelays()
+            typingView?.didShow()
             letGoOfAbandonedKeyboards()
         }
         guard mode == .micTest else { return }
@@ -375,11 +375,10 @@ final class KeyboardViewController: UIInputViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak typingView] in typingView?.dictationMayType() }
     }
 
-    /// Another text field, or the cursor moved: follow its light/dark request, capitals and return key.
+    /// Another text field, or the cursor moved: follow its capitals and return key.
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         field.didChange()
-        applyHostAppearance()
         typingView?.hostTextChanged()
     }
 
@@ -391,7 +390,6 @@ final class KeyboardViewController: UIInputViewController {
         if letGoUnclosed, mode == .typing, typingView == nil, view.window != nil {
             letGoUnclosed = false
             note("A keyboard let go unclosed is in a window again without viewWillAppear: made a new typing screen")
-            applyHostAppearance()
             switchTo(.typing, remember: false)
         }
         typingView?.setCompactHeight(traitCollection.verticalSizeClass == .compact)
@@ -853,14 +851,17 @@ extension KeyboardViewController: TypingKeyboardHost {
         switchTo(.typing)
     }
 
-    /// An app can ask for a light or dark keyboard; Apple's keyboard follows that, and so does this one.
-    private func applyHostAppearance() {
-        switch field.appearance {
-        case .dark?: view.overrideUserInterfaceStyle = .dark
-        case .light?: view.overrideUserInterfaceStyle = .light
-        default: view.overrideUserInterfaceStyle = .unspecified
-        }
-        typingView?.hostAppearanceChanged()
+    /// Beta 47: light or dark is the mode iOS gives the keyboard, and everything here follows it by itself. It turns with the phone,
+    /// and with the field where an app asks for a light or a dark keyboard (about 10 ms after the field's answer, before the keyboard
+    /// is on screen). Until beta 46 the field's answer was laid over it: for a field that asks for nothing that is the phone's
+    /// mode at the moment it was opened, and it stays that, so once the phone had changed, white keys lay on iOS's dark tray.
+    /// The answer is only read for the log, on opening, where the two should agree (they always have). Never at a change: that also
+    /// reaches keyboards iOS has kept, whose text field is no longer theirs to touch (beta 32's crash).
+    private func noteLook(changed: Bool) {
+        let mode = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+        if changed { return note("Look: iOS's mode is now \(mode)") }
+        let asked = field.appearance == .dark ? "dark" : field.appearance == .light ? "light" : mode
+        if asked != mode { note("Look: \(mode) on opening, though the field asks for \(asked)") }
     }
 
     var typingShowsGlobe: Bool { field.showsGlobe }
@@ -1250,6 +1251,7 @@ extension KeyboardViewController: TypingKeyboardHost {
     func typingDeleteBackward() { field.deleteBackward() }
     func typingMoveCursor(by offset: Int) { field.moveCursor(by: offset) }
     func typingSwitchToMicTest() { switchTo(.micTest) }
+    func typingHideKeyboard() { dismissKeyboard() }
 
     func typingOpenApp() {
         appClient.openApp(from: self, host: "keyboard", log: { [weak self] in self?.note("Open the app: \($0)") },

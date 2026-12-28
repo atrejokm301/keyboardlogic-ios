@@ -60,6 +60,11 @@ public struct SwipeSettings: Equatable, Sendable {
     /// the other likely words (the bar's three places go to them), not out of reach: with nothing else
     /// near the path it's still given.
     public var demotedCost: Float = 6
+    /// Beta 50: what a leaning (`SwipeLean`) and the user's own use of a word (`SwipeHabits`), both natural log, are worth
+    /// on this scale, where a step of frequency is 0.035 and not the neural reader's 0.08; and the most the other language
+    /// costs.
+    public var logWeight: Float = 0.42
+    public var mostLanguageCost: Float = 2.2
 
     public init() {}
 }
@@ -85,12 +90,16 @@ public struct SwipeDecoder: Sendable {
 
     /// The words a swipe may mean, likeliest first. `firstKey` keeps only words that start on that key.
     /// `prefer` is the language being written, if the words before say so: words of the other one are
-    /// still offered, a little behind. Personal words belong to both. Beta 20: `bonus` is what a word
-    /// (lowercased) gains from the words before it (`SwipeContextBonus`), `demoted` the words just
-    /// swiped here and deleted (`demotedCost` each).
+    /// still offered, a little behind. The user's own words belong to both. Beta 20: `bonus` is what a
+    /// word (lowercased) gains from the words before it (`SwipeContextBonus`), `demoted` the words just
+    /// swiped here and deleted (`demotedCost` each). Beta 50: `lean` and `habits` as in
+    /// `NeuralSwipeDecoder.decodeWithOwn`.
     public func decode(_ swipe: [KeyPoint], firstKey: UInt8? = nil, prefer: SwipeLanguages? = nil,
-                       limit: Int = 5, bonus: [String: Float] = [:], demoted: Set<String> = []) -> [SwipeCandidate] {
+                       limit: Int = 5, bonus: [String: Float] = [:], demoted: Set<String> = [], lean: Float? = nil,
+                       habits: [String: Float] = [:]) -> [SwipeCandidate] {
         guard let keys = lexicons.first?.keys, limit > 0, swipe.count >= 2 else { return [] }
+        let prefer = lean.map(SwipeLean.language) ?? prefer
+        let otherLanguage = lean.map { min(settings.mostLanguageCost, settings.logWeight * abs($0)) } ?? settings.otherLanguageCost
         let n = max(8, settings.samples)
         let swipeLength = Self.length(of: swipe)
         guard swipeLength >= settings.shortest, swipeLength.isFinite else { return [] }
@@ -187,17 +196,18 @@ public struct SwipeDecoder: Sendable {
             guard !languages.contains(.own) else { return 0 }
             let flagged = languages.contains(.flagged) ? settings.flaggedCost : 0
             guard let prefer, languages.isDisjoint(with: prefer) else { return flagged }
-            return flagged + settings.otherLanguageCost
+            return flagged + otherLanguage
         }
 
         // What a word gains from the words before it, or loses for having just been deleted here.
         // Only words that gain need their spelling read before they are kept.
-        let mostBonus = max(0, bonus.values.max() ?? 0)
+        let mostBonus = max(0, bonus.values.max() ?? 0) + settings.logWeight * max(0, habits.values.max() ?? 0)
         func adjustment(_ word: String) -> Float {
-            guard !bonus.isEmpty || !demoted.isEmpty else { return 0 }
+            guard !bonus.isEmpty || !demoted.isEmpty || !habits.isEmpty else { return 0 }
             let lowered = word.lowercased()
             var change: Float = 0
             if let gain = bonus[lowered], gain > 0 { change -= gain }
+            if let gain = habits[lowered], gain > 0 { change -= settings.logWeight * gain }
             if demoted.contains(lowered) { change += settings.demotedCost }
             return change
         }

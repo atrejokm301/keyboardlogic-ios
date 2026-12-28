@@ -1,8 +1,8 @@
 import UIKit
 import SpikeKit
 
-/// Settings, over the keys, opened with the bar's circle: key size, haptics, autocorrect, tap
-/// accuracy, background and the Mic Test. Every change applies at once; Done goes back to typing.
+/// Settings, over the keys, opened with the bar's circle: dictation, haptics, tap accuracy, key sounds, the user's words and
+/// the Mic Test (the rest is in the app). Every change applies at once; Done goes back to typing.
 final class KeyboardSettingsView: UIView {
     struct State: Equatable {
         var keySize: KeySize
@@ -42,12 +42,16 @@ final class KeyboardSettingsView: UIView {
         var dictionaryNote: String = ""
         /// Redesign beta: the app's changes reach this keyboard (Full Access on). Off: the panel says how to.
         var settingsInApp: Bool = true
+        /// Beta 45: the sound the keys make.
+        var keySound = KeySoundSetup()
     }
 
     /// Any setting changed; the typing view saves and applies it.
     var onChange: ((State) -> Void)?
     /// Play one key tap with these haptics, so a change can be felt.
     var onPreviewHaptic: ((HapticSettings) -> Void)?
+    /// Beta 45: play what typing sounds like with the sound picked.
+    var onPreviewSound: (() -> Void)?
     var onDone: (() -> Void)?
     var onRunTapTest: (() -> Void)?
     var onResetCalibration: (() -> Void)?
@@ -69,12 +73,13 @@ final class KeyboardSettingsView: UIView {
 
     /// Beta 42: one short page at a time, behind the round buttons up top, so nothing waits out of sight below.
     enum Page: Int, CaseIterable {
-        case dictation, feel, words, more
+        case dictation, feel, sound, words, more
 
         var title: String {
             switch self {
             case .dictation: return "Dictation"
             case .feel: return "Feel"
+            case .sound: return "Sound"
             case .words: return "Words"
             case .more: return "More"
             }
@@ -84,6 +89,7 @@ final class KeyboardSettingsView: UIView {
             switch self {
             case .dictation: return SuggestionBarView.micGlyph
             case .feel: return PanelStyle.symbol("hand.tap.fill")
+            case .sound: return PanelStyle.symbol("speaker.wave.2.fill")
             case .words: return PanelStyle.symbol("text.book.closed.fill")
             case .more: return PanelStyle.symbol("ellipsis")
             }
@@ -99,6 +105,9 @@ final class KeyboardSettingsView: UIView {
     private(set) var page: Page
     private let header = UIView()
     private let tabs = PanelTabs()
+    /// Beta 47: hands a button to iOS, which goes to the next keyboard on a tap and shows its list of them on a hold. Nil where iOS
+    /// has a globe of its own under the keyboard.
+    private let wireGlobe: ((UIButton) -> Void)?
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var pages: [Page: UIStackView] = [:]
@@ -107,6 +116,14 @@ final class KeyboardSettingsView: UIView {
     private var isWide: Bool?
     /// Redesign beta: Off and the five feels in one place. Strength and the rest are in the app.
     private var hapticRow: ChoiceFlow!
+    /// Beta 45: Off and the thirteen sounds. Beta 46: how loud, and the volume they follow (`KeySoundWay`), once one is picked.
+    private var soundRow: ChoiceFlow!
+    private var levelRow: ChoiceFlow!
+    private var wayRow: ChoiceFlow!
+    /// Those two, side by side where both fit.
+    private var loudness: UIStackView!
+    private var loudnessGroup: UIView!
+    private let volumeNote = PanelLabel()
     private let learnedNote = PanelLabel()
     private var forgetLearnedButton: UIButton!
     /// "Forget everything" asks for a second tap first (build 34).
@@ -121,8 +138,9 @@ final class KeyboardSettingsView: UIView {
     private let addWordButton = PanelStyle.action("Add a word", .prominent)
     private let dictionaryNote = PanelLabel()
 
-    init(state: State) {
+    init(state: State, globe: ((UIButton) -> Void)? = nil) {
         self.state = state
+        wireGlobe = globe
         page = Self.lastPage
         super.init(frame: .zero)
         // VoiceOver says where it has landed as it comes in: folded, the pages have no headings.
@@ -169,11 +187,37 @@ final class KeyboardSettingsView: UIView {
             tabs.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: KeyboardMetrics.standardSideInset),
             tabs.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             tabs.heightAnchor.constraint(equalToConstant: Design.minTap),
-            tabs.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -Design.Space.sm),
             done.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -KeyboardMetrics.standardSideInset),
             done.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             done.heightAnchor.constraint(equalToConstant: PanelStyle.barHeight),
         ])
+        // Beta 47: the globe, a key in the bottom row until it proved too close to the emoji key. iOS opens its list only for a
+        // real button that has the finger from its landing on (holding the emoji key opened nothing, or opened it on a quick tap
+        // too), so it has a place of its own, up here: the pages below are in a scroll view, which holds touches back.
+        var beside: UIView = done
+        if let wireGlobe {
+            let globe = PanelStyle.globe()
+            wireGlobe(globe)
+            // A round button like the pages', but no page: the bar's thin line keeps it apart from them.
+            let line = UIView()
+            line.backgroundColor = KeyboardLook.divider
+            line.isUserInteractionEnabled = false
+            for view in [line, globe] as [UIView] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                header.addSubview(view)
+                view.centerYAnchor.constraint(equalTo: header.centerYAnchor).isActive = true
+            }
+            NSLayoutConstraint.activate([
+                globe.trailingAnchor.constraint(equalTo: done.leadingAnchor, constant: -Design.Space.md),
+                globe.widthAnchor.constraint(equalToConstant: PanelStyle.barHeight),
+                globe.heightAnchor.constraint(equalToConstant: PanelStyle.barHeight),
+                line.trailingAnchor.constraint(equalTo: globe.leadingAnchor, constant: -Design.Space.sm),
+                line.widthAnchor.constraint(equalToConstant: 1),
+                line.heightAnchor.constraint(equalToConstant: 25),
+            ])
+            beside = line
+        }
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: beside.leadingAnchor, constant: -Design.Space.sm).isActive = true
     }
 
     private func buildContent() {
@@ -185,11 +229,12 @@ final class KeyboardSettingsView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+            // (From just under the round buttons: a lit pick's glow at night isn't cut off over it.)
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: -Design.Space.xs),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: Design.Space.xs),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: Design.Space.sm),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -Design.Space.sm),
             // Under the round buttons, which stand where the keys' edge is.
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: KeyboardMetrics.standardSideInset),
@@ -208,6 +253,7 @@ final class KeyboardSettingsView: UIView {
             switch page {
             case .dictation: groups = [engineGroup(), languagesGroup()]
             case .feel: groups = [hapticsGroup(), tapGroup()]
+            case .sound: groups = [soundChoices(), soundLoudness()]
             case .words: groups = [wordsGroup(), forgetGroup()]
             case .more: groups = [appGroup(), testGroup()]
             }
@@ -265,6 +311,53 @@ final class KeyboardSettingsView: UIView {
             self.changed(preview: index > 0)
         }
         return group([PanelStyle.heading("Haptics"), hapticRow])
+    }
+
+    /// Beta 45: Off or a sound, heard as it's picked, and again when it's tapped again.
+    private func soundChoices() -> UIView {
+        let sounds = KeySound.allCases
+        soundRow = ChoiceFlow(titles: sounds.map(\.title)) { sounds[$0].spoken }
+        soundRow.onSelect = { [weak self] index in
+            guard let self else { return }
+            self.state.keySound.sound = sounds[index]
+            self.changed(previewSound: true)
+        }
+        soundRow.onAgain = { [weak self] in self?.onPreviewSound?() }
+        let note = PanelLabel()
+        note.text = "Key sounds need Allow Full Access: Settings › Apps › \(Self.appName) › Keyboards."
+        note.isHidden = state.settingsInApp
+        return group([soundRow, PanelStyle.note(note)])
+    }
+
+    /// Beta 46: how loud they are, and the volume they follow. One row of choices each, as wide as its pills.
+    private func soundLoudness() -> UIView {
+        let levels = KeySoundLevel.allCases, ways = KeySoundWay.allCases
+        levelRow = ChoiceFlow(titles: levels.map(\.title)) { levels[$0].spoken }
+        levelRow.onSelect = { [weak self] index in
+            guard let self else { return }
+            self.state.keySound.level = levels[index]
+            self.changed(previewSound: true)
+        }
+        wayRow = ChoiceFlow(titles: ways.map(\.title)) { ways[$0].spoken }
+        wayRow.onSelect = { [weak self] index in
+            guard let self else { return }
+            self.state.keySound.way = ways[index]
+            self.changed(previewSound: true)
+        }
+        for row in [levelRow, wayRow] as [ChoiceFlow] {
+            row.onAgain = { [weak self] in self?.onPreviewSound?() }
+            let width = row.widthAnchor.constraint(equalToConstant: row.oneRow)
+            width.priority = .defaultHigh   // in less room they wrap, as any choices
+            width.isActive = true
+        }
+        loudness = UIStackView(arrangedSubviews: [levelRow, wayRow])
+        loudness.alignment = .leading   // one over the other, each stays as wide as its pills
+        volumeNote.text = "Keys follow the ringer or media volume. Silent mode mutes both."
+        let group = group([loudness, PanelStyle.note(volumeNote)])
+        group.alignment = .leading
+        group.setCustomSpacing(Design.Space.xs, after: loudness)
+        loudnessGroup = group
+        return group
     }
 
     /// Measured on this keyboard, so it stays here.
@@ -358,15 +451,38 @@ final class KeyboardSettingsView: UIView {
         let wide = bounds.width >= Self.sideBySide
         if wide != isWide, bounds.width > 0 {
             isWide = wide
-            for row in pages.values {
-                row.axis = wide ? .horizontal : .vertical
-                row.alignment = wide ? .top : .fill
-                row.distribution = wide ? .fillEqually : .fill
+            for (page, row) in pages {
+                // Beta 45: the sounds take the whole width, in as few rows as they need.
+                let beside = wide && page != .sound
+                row.axis = beside ? .horizontal : .vertical
+                row.alignment = beside ? .top : .fill
+                row.distribution = beside ? .fillEqually : .fill
                 row.spacing = wide ? Design.Space.xl : Design.Space.md
             }
             wideOnly.forEach { $0.isHidden = !wide }
         }
+        arrangeLoudness()
         super.layoutSubviews()
+    }
+
+    /// Beta 46: side by side where both fit. Their note takes a line of its own: where only that line would make the page scroll
+    /// (folded, with smaller keys) it goes, rather than show cut in half.
+    private func arrangeLoudness() {
+        let width = bounds.width - 2 * KeyboardMetrics.standardSideInset
+        guard width > 0 else { return }
+        let sideBySide = levelRow.oneRow + Design.Space.xl + wayRow.oneRow <= width
+        loudness.axis = sideBySide ? .horizontal : .vertical
+        loudness.spacing = sideBySide ? Design.Space.xl : Design.Space.md   // more than between a choice's own rows
+        func height(_ label: UILabel) -> CGFloat {
+            label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up)
+        }
+        let pills = sideBySide ? ChoiceFlow.diameter : levelRow.height(in: width) + Design.Space.md + wayRow.height(in: width)
+        let page = Design.Space.sm + (autocorrectNote.isHidden ? 0 : height(autocorrectNote) + Design.Space.md)
+            + soundRow.height(in: width) + (isWide == true ? Design.Space.xl : Design.Space.md) + pills + Design.Space.sm
+        let note = Design.Space.xs + height(volumeNote)
+        let room = bounds.height - (Design.minTap + Design.Space.sm) + Design.Space.xs   // under the header
+        let hidden = page <= room && page + note > room
+        if volumeNote.isHidden != hidden { volumeNote.isHidden = hidden }
     }
 
     private func show(_ page: Page) {
@@ -402,6 +518,10 @@ final class KeyboardSettingsView: UIView {
     private func refresh() {
         hapticRow.selectedIndex = state.haptics.enabled
             ? 1 + (HapticSettings.Feel.allCases.firstIndex(of: state.haptics.feel) ?? 0) : 0
+        soundRow.selectedIndex = KeySound.allCases.firstIndex(of: state.keySound.sound) ?? 0
+        levelRow.selectedIndex = KeySoundLevel.allCases.firstIndex(of: state.keySound.level) ?? 0
+        wayRow.selectedIndex = KeySoundWay.allCases.firstIndex(of: state.keySound.way) ?? 0
+        loudnessGroup.isHidden = state.keySound.sound == .off || !state.settingsInApp   // nothing to hear
         learnedNote.text = state.learnedNote
         learnedNote.isHidden = state.learnedNote.isEmpty
         autocorrectNote.text = state.autocorrectNote
@@ -424,10 +544,11 @@ final class KeyboardSettingsView: UIView {
         dictionaryNote.text = state.dictionaryNote
     }
 
-    private func changed(preview: Bool = false) {
+    private func changed(preview: Bool = false, previewSound: Bool = false) {
         refresh()
         onChange?(state)
         if preview { onPreviewHaptic?(state.haptics) }
+        if previewSound { onPreviewSound?() }
     }
 
     /// Build 34: "Forget everything" asks for a second tap within 4 seconds, then forgets.
@@ -538,6 +659,17 @@ enum PanelStyle {
         return button
     }
 
+    /// Beta 47: to the other keyboards, in the same glass as Done beside it. The panel hands it to iOS (`wireGlobe`).
+    static func globe() -> UIButton {
+        var configuration = KeyboardLook.barGlass(symbol: Palette.ink)
+        configuration.image = symbol("globe")
+        let button = BarButton(configuration: configuration)
+        button.growsDown = true
+        button.accessibilityLabel = "Next keyboard"
+        button.accessibilityHint = "Hold for the list of your keyboards"
+        return button
+    }
+
     static func heading(_ title: String) -> UILabel {
         let label = PanelLabel()
         label.text = title
@@ -578,6 +710,10 @@ final class PanelTabs: UIView {
     }
     private var buttons: [BarButton] = []
     private let circle = PanelStyle.barHeight
+    /// Beta 47: what fits of the picked page beside the globe: its picture and its name, only the name (large text), or only the
+    /// picture (on a narrow phone too).
+    private enum Shown { case both, name, picture }
+    private var shown = Shown.both { didSet { if shown != oldValue { refresh() } } }
 
     init() {
         super.init(frame: .zero)
@@ -608,25 +744,31 @@ final class PanelTabs: UIView {
         onSelect?(page)
     }
 
-    private func width(_ page: KeyboardSettingsView.Page) -> CGFloat {
-        guard page == selected else { return circle }
+    private func width(_ page: KeyboardSettingsView.Page, _ shown: Shown) -> CGFloat {
+        guard page == selected, shown != .picture else { return circle }
         let font = KeyboardText.font(.subheadline, weight: .semibold)
-        return (page.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + (page.icon?.size.width ?? 0)
-            + 7 + 2 * 14
+        return (page.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+            + (shown == .both ? (page.icon?.size.width ?? 0) + 7 : 0) + 2 * 14
     }
 
     override var intrinsicContentSize: CGSize {
         let pages = KeyboardSettingsView.Page.allCases
-        return CGSize(width: pages.map(width).reduce(0, +) + Design.Space.sm * CGFloat(pages.count - 1), height: Design.minTap)
+        // (With picture and name, whatever room there is: `layoutSubviews` makes do with less.)
+        return CGSize(width: pages.map { width($0, .both) }.reduce(0, +) + Design.Space.sm * CGFloat(pages.count - 1),
+                      height: Design.minTap)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let pages = KeyboardSettingsView.Page.allCases, gaps = CGFloat(pages.count - 1)
+        func widths(_ shown: Shown) -> [CGFloat] { pages.map { width($0, shown) } }
+        shown = [.both, .name].first { widths($0).reduce(0, +) + Design.Space.xs * gaps <= bounds.width + 0.5 } ?? .picture
+        let widths = widths(shown)
+        let gap = max(Design.Space.xs, min(Design.Space.sm, (bounds.width - widths.reduce(0, +)) / gaps))
         var x: CGFloat = 0
-        for (button, page) in zip(buttons, KeyboardSettingsView.Page.allCases) {
-            let wide = width(page)
+        for (button, wide) in zip(buttons, widths) {
             button.frame = CGRect(x: x, y: (bounds.height - circle) / 2, width: wide, height: circle)
-            x += wide + Design.Space.sm
+            x += wide + gap
         }
     }
 
@@ -637,8 +779,8 @@ final class PanelTabs: UIView {
             var configuration = isOn ? PanelStyle.surface(picked: true) : KeyboardLook.barGlass(symbol: Palette.ink)
             configuration.cornerStyle = .capsule
             configuration.contentInsets = .zero
-            configuration.image = page.icon
-            if isOn {
+            configuration.image = isOn && shown == .name ? nil : page.icon
+            if isOn, shown != .picture {
                 configuration.title = page.title
                 configuration.imagePadding = 7
                 configuration.titleLineBreakMode = .byClipping
@@ -665,6 +807,8 @@ final class ChoiceFlow: UIView {
     }
 
     var onSelect: ((Int) -> Void)?
+    /// Beta 45: the one that's picked was tapped again.
+    var onAgain: (() -> Void)?
     var selectedIndex = -1 {
         didSet { if selectedIndex != oldValue { refresh() } }
     }
@@ -683,7 +827,8 @@ final class ChoiceFlow: UIView {
         for index in titles.indices {
             let button = BarButton(type: .custom)
             button.addAction(UIAction { [weak self] _ in
-                guard let self, self.selectedIndex != index else { return }
+                guard let self else { return }
+                guard self.selectedIndex != index else { self.onAgain?(); return }
                 self.selectedIndex = index
                 self.onSelect?(index)
             }, for: .touchUpInside)
@@ -695,6 +840,13 @@ final class ChoiceFlow: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    /// How wide all of them are in one row, and how tall in the rows they need in a width.
+    var oneRow: CGFloat { widths.reduce(0, +) + Self.spacing * CGFloat(max(0, widths.count - 1)) }
+    func height(in width: CGFloat) -> CGFloat {
+        let rows = Design.rows(widths: widths, spacing: Self.spacing, within: width).count
+        return CGFloat(rows) * (Self.diameter + Self.spacing) - Self.spacing
     }
 
     /// Drawn as a circle (for the checks).
